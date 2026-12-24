@@ -16,13 +16,46 @@ export type Block = Place & (
 
 /** Expandable blocks can hold others, up to this depth. */
 export const MAX_DEPTH = 6;
+/** A short text can describe millions of cells, because the widest row sets the width of all. Larger tables are shown as text. */
+export const MAX_CELLS = 4000;
+export const MAX_PAGE_CELLS = 20_000;
+export const widest = (rows: { length: number }[]) => rows.reduce((n, r) => Math.max(n, r.length), 0);
+/** The tables that are over the limit, alone or together with those before them. */
+export function overLimit(blocks: Block[], over = new Set<Block>(), room = { cells: MAX_PAGE_CELLS }): Set<Block> {
+  for (const b of blocks) {
+    if (b.type === 'table' || b.type === 'chart') {
+      const size = b.rows.length * widest(b.rows);
+      if (size > MAX_CELLS || size > room.cells) over.add(b); else room.cells -= size;
+    } else if (b.type === 'details' && b.text === undefined) overLimit(b.blocks, over, room);
+  }
+  return over;
+}
 const PANEL = /^\[!(NOTE|TIP|WARNING)\]\s*/;
 const OPENS = /^:::(details|chart)\b/;
 const RULE = /^\|(?:\s*:?-+:?\s*\|)+\s*$/;
 const ends = (line: string) => line.trim() === ':::';
 
 /** Splits a table row. A pipe inside code or after a backslash is part of the cell. */
-const cells = (row: string) => row.replace(/\\\||`[^`]*`/g, (m) => m.replace(/\\?\|/g, '\0')).trim().replace(/^\||\|$/g, '').split('|').map((c) => c.replaceAll('\0', '|').trim());
+export function cells(given: string) {
+  const row = given.trim().replace(/^\|/, ''), out: string[] = [], last = new Map<string, number>();
+  for (const m of row.matchAll(/`+/g)) last.set(m[0], m.index);
+  let cell = '', i = 0;
+  while (i < row.length) {
+    if (row[i] === '\\') { cell += row[i + 1] === '|' ? '|' : row.slice(i, i + 2); i += 2; continue; }
+    if (row[i] === '|') { out.push(cell.trim()); cell = ''; i++; continue; }
+    let end = i + 1;
+    if (row[i] === '`') {
+      while (row[end] === '`') end++;
+      const fence = row.slice(i, end);
+      if (last.get(fence)! > i) for (const run = /`+/g; ;) { run.lastIndex = end; const m = run.exec(row)!; end = m.index + m[0].length; if (m[0] === fence) break; }
+    }
+    cell += row.slice(i, end).replace(/\\?\|/g, '|');
+    i = end;
+  }
+  // A pipe at the end closes the row. It does not start another cell.
+  if (cell.trim() || !row.endsWith('|') || !out.length) out.push(cell.trim());
+  return out;
+}
 /** Only the second row can be the line under the headings. A table cannot start with that line. */
 const grid = (rows: string[]) => (rows.length && !RULE.test(rows[0]) ? rows.filter((l, n) => n !== 1 || !RULE.test(l)).map(cells) : []);
 

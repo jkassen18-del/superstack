@@ -247,6 +247,8 @@ function caret(el: HTMLTextAreaElement, index: number) {
 /** Loaded when someone edits, so reading a page stays quick. */
 const VisualEditor = lazy(() => import('./VisualEditor').then((m) => ({ default: m.VisualEditor })));
 const MODE = 'editor-mode';
+/** Longer pages would make each key press slow in the visual editor. */
+const LONG = 200_000;
 const savedMode = () => { try { return localStorage.getItem(MODE) === 'markdown' ? 'markdown' : 'visual'; } catch { return 'visual'; } };
 
 export function EditView({ page }: { page: Page }) {
@@ -267,6 +269,8 @@ export function EditView({ page }: { page: Page }) {
   const choose = (next: typeof mode) => { setMode(next); try { localStorage.setItem(MODE, next); } catch { /* The choice then lasts until the page closes. */ } };
   /** A new number starts the visual editor again from the text. */
   const [round, setRound] = useState(0);
+  /** Decided when the editor opens, so it does not close while someone types. */
+  const long = useMemo(() => body.length > LONG, [mode, round]);
   const [show, setShow] = useState<'write' | 'read'>('write');
   const [asking, setAsking] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -312,7 +316,8 @@ export function EditView({ page }: { page: Page }) {
         <div className="write">
           <label className="sr" htmlFor="title">Title</label>
           <input id="title" value={title} onChange={(e) => update(e.target.value, body)} placeholder="Page title" />
-          {mode === 'visual' ? (
+          {mode === 'visual' && !long && body.length > LONG && <p className="hint wide" role="status">This page is very long. Next time it will open only in Markdown.</p>}
+          {mode === 'visual' && long ? <p className="hint wide" role="status">This page is too long for the visual editor. Choose Markdown above to change it.</p> : mode === 'visual' ? (
             <Boundary reset={`${round}`} fallback={<p className="hint wide">This page cannot be shown in the visual editor. Your text is kept: choose Markdown above to change it.</p>}>
               <Suspense fallback={<p className="hint wide" role="status">Opening the editor</p>}><VisualEditor key={round} body={body} onChange={(b) => update(title, b)} preview={doc} titles={app.pages.filter((x) => x.id !== page.id).map((x) => x.title)} /></Suspense>
             </Boundary>

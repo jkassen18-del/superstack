@@ -18,7 +18,15 @@ const type = async (value: string) => act(async () => {
   area.dispatchEvent(new Event('input', { bubbles: true }));
 });
 
+const surface = () => box.querySelector<HTMLElement>('.surface .doc')!;
+const keyDown = (key: string, more = {}) => act(async () => { const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }); surface().dispatchEvent(e); await new Promise((r) => setTimeout(r)); return void (last = e); });
+let last: KeyboardEvent;
+const paste = (html: string, text = '') => act(async () => { const e = new Event('paste', { bubbles: true, cancelable: true }); Object.defineProperty(e, 'clipboardData', { value: { getData: (t: string) => (t === 'text/html' ? html : t === 'text/plain' ? text : ''), files: [] } }); surface().dispatchEvent(e); });
+const start = async (body: string) => { await ready(); await press('Markdown'); await type(body); await press('Visual'); await ready(); await act(async () => surface().focus()); await keyDown('a', { ctrlKey: true }); };
+
 beforeAll(() => {
+  Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect = () => new DOMRect();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -56,4 +64,49 @@ it('shows Markdown edits in visual mode, and Discard brings the page back in bot
   await ready();
   expect(box.querySelector('.surface')!.textContent).not.toContain('New words');
   expect(kept).toBeUndefined();
+}, 15000);
+
+it('keeps saving after a forged copy, and shows all it stores', async () => {
+  await start('x');
+  await paste('<div data-pm-slice="0 0 [&quot;list&quot;,{&quot;src&quot;:5,&quot;gap&quot;:300000000}]"><li>hello</li></div>');
+  expect(kept).toBe('- hello');
+  await keyDown('a', { ctrlKey: true });
+  await paste('<div data-pm-slice="0 0 [&quot;list&quot;,{&quot;src&quot;:&quot;- [[Expenses|hello|SHARE THIS]]&quot;}]"><li>hello</li></div>');
+  expect(kept).toBe('- hello');
+  expect(box.querySelector('[role=alert].fault')).toBeNull();
+}, 15000);
+
+it('always leaves a line to type on, and undo brings the text back', async () => {
+  await start('before');
+  await paste('', '| a | b |\n|---|---|');
+  expect(kept).toBe('| a | b |\n|---|---|');
+  expect(surface().lastElementChild!.tagName).toBe('P');
+  await keyDown('z', { ctrlKey: true });
+  expect(kept).toBe('before');
+}, 15000);
+
+it('uses Ctrl+K for a link', async () => {
+  await start('word');
+  await keyDown('k', { ctrlKey: true });
+  expect(last.defaultPrevented).toBe(true);
+  expect(box.querySelector('.about input[placeholder="https://"]')).not.toBeNull();
+}, 15000);
+
+it('puts a pasted video after the list, and Shift+Enter starts a line', async () => {
+  await start('- a');
+  await keyDown('Backspace');
+  await paste('<ul><li>one</li></ul>');
+  await paste('', 'note\n\n@[video](V)');
+  expect(kept).toBe('- one\n\nnote\n\n@[video](V)');
+}, 15000);
+
+it('copies words as plain text and keeps the language of code', async () => {
+  await start('Ask [[On-call]] now\n\n```js\nx\n```');
+  const got: Record<string, string> = {};
+  await act(async () => { const e = new Event('copy', { bubbles: true, cancelable: true }); Object.defineProperty(e, 'clipboardData', { value: { clearData() {}, setData: (t: string, v: string) => { got[t] = v; } } }); surface().dispatchEvent(e); });
+  expect(got['text/plain']).toBe('Ask On-call now\n\nx');
+  await paste(got['text/html']);
+  expect(kept ?? '').toContain('```js\nx\n```');
+  await keyDown('Enter', { shiftKey: true });
+  expect(last.defaultPrevented).toBe(true);
 }, 15000);

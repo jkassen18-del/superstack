@@ -57,7 +57,8 @@ export function readInline(text: string, links = true): Piece[] {
     }
     let m;
     if (c === '[' && (m = hit(PAGE))) {
-      const [title, label] = m[1].split('|');
+      // Everything after the first pipe is shown, so a page cannot hold words that nobody sees.
+      const [title, ...rest] = m[1].split('|'), label = rest.length ? rest.join('|') : undefined;
       flush();
       tokens.push({ piece: { type: 'page', title: title.trim(), label: (label ?? title).trim() } });
       i += m[0].length;
@@ -138,9 +139,11 @@ function leaf(p: Piece, safe: boolean): string {
     const title = clean(p.title, /[[\]|]/g) || 'Untitled', label = clean(p.label, /[[\]|]/g);
     return `[[${title}${label && label !== title ? `|${label}` : ''}]]`;
   }
-  if (!p.text.includes('`')) return `\`${p.text}\``;
-  const fence = '`'.repeat(Math.max(...[...p.text.matchAll(/`+/g)].map((m) => m[0].length)) + 1);
-  return `${fence} ${p.text} ${fence}`;
+  const runs = new Set([...p.text.matchAll(/`+/g)].map((m) => m[0].length));
+  let n = 1;
+  while (runs.has(n) || (n === 1 && /^`|`$/.test(p.text))) n++;
+  const fence = '`'.repeat(n), space = n > 1 ? ' ' : '';
+  return fence + space + p.text + space + fence;
 }
 /** Moves spaces out of bold and italic text, because a mark cannot start or end with a space. */
 const loosen = (pieces: Piece[]) => pieces.flatMap((p): Piece[] => {
@@ -152,19 +155,21 @@ const loosen = (pieces: Piece[]) => pieces.flatMap((p): Piece[] => {
 function join(pieces: Piece[], safe: boolean): string {
   const open: { mark: Mark; value: string | true }[] = [];
   let out = '';
+  /** Where each mark ends, worked out once from the right. The mark that lasts longest goes outside. */
+  const reach = { strong: [] as number[], em: [] as number[] };
+  for (const mark of ['strong', 'em'] as const) for (let i = pieces.length - 1; i >= 0; i--) reach[mark][i] = i + 1 < pieces.length && pieces[i + 1][mark] === pieces[i][mark] ? reach[mark][i + 1] : i + 1;
   const close = () => { const { mark, value } = open.pop()!; out += mark === 'href' ? `](${value})` : mark === 'strong' ? '**' : '*'; };
   pieces.forEach((p, i) => {
     while (open.some(({ mark, value }) => p[mark] !== value)) close();
-    /** The mark that lasts longest goes outside. A link goes outside both. */
-    const reach = (mark: Mark) => { let n = i; while (n < pieces.length && pieces[n][mark] === p[mark]) n++; return n; };
     const start = (mark: Mark) => {
       if (p[mark] === undefined || open.some((o) => o.mark === mark)) return;
       open.push({ mark, value: p[mark] });
       out += mark === 'href' ? '[' : mark === 'strong' ? '**' : '*';
     };
+    // A link goes outside bold and italic.
     if (p.href && !open.some((o) => o.mark === 'href')) while (open.length) close();
     start('href');
-    for (const mark of ['strong' as const, 'em' as const].sort((a, b) => reach(b) - reach(a))) start(mark);
+    for (const mark of ['strong' as const, 'em' as const].sort((a, b) => reach[b][i] - reach[a][i])) start(mark);
     out += leaf(p, safe);
   });
   while (open.length) close();
@@ -177,8 +182,9 @@ const shape = (pieces: Piece[]) => pieces.flatMap((p) => {
 }).join('\n');
 export const sameInline = (a: Piece[], b: Piece[]) => shape(a) === shape(b);
 
-/** Writes Markdown and reads it back to check it. If a mark cannot be written, the mark goes and the words stay. */
-export function writeInline(given: Piece[]): string {
+/** Writes Markdown and reads it back to check it. If a mark cannot be written, the mark goes and the words stay.
+ *  In a table row, a loose backtick is always escaped, so it cannot pair with one in another cell. */
+export function writeInline(given: Piece[], row = false): string {
   const pieces = loosen(given.flatMap((p): Piece[] => {
     // A page link cannot sit inside another link.
     const href = p.href && p.type !== 'page' && safeHref(p.href)?.replace(/[\s)]/g, (c) => (c === ')' ? '%29' : encodeURIComponent(c)));
@@ -187,7 +193,9 @@ export function writeInline(given: Piece[]): string {
     return (next.type === 'text' || next.type === 'code') && !next.text ? [] : [next];
   }));
   const without = (...marks: Mark[]) => pieces.map((p) => ({ ...p, ...Object.fromEntries(marks.map((m) => [m, undefined])) }) as Piece);
+  const loose = row && pieces.some((p) => p.type === 'text' && p.text.includes('`'));
   for (const [tried, safe] of [[pieces, false], [pieces, true], [without('em'), true], [without('strong', 'em'), true], [without('href'), true]] as const) {
+    if (loose && !safe) continue;
     const out = join(tried, safe);
     if (sameInline(readInline(out), tried)) return out;
   }

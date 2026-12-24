@@ -1,6 +1,8 @@
 import { Fragment, Slice, type Mark, type Node } from 'prosemirror-model';
-import { schema, tableOf, toNodes } from './doc';
-import { safeHref } from './inline';
+import { kinds } from './chart';
+import { closedOff, schema, toNodes } from './doc';
+import { COLOURS, safeHref, type Colour } from './inline';
+import { MAX_CELLS, MAX_DEPTH, widest } from './parse';
 
 /**
  * Turns copied web content into editor blocks. It reads an inert document and builds new blocks from an allow-list,
@@ -62,7 +64,7 @@ function items(list: HTMLElement): Node[] {
 }
 export function fromHtml(html: string): Node[] {
   const page = new DOMParser().parseFromString(html, 'text/html'), out: Node[] = [];
-  let line: Node[] = [];
+  let line: Node[] = [], room = MAX_CELLS;
   const flush = (make = (c: Node[]) => N.paragraph.create(null, c)) => { const c = tidy(line); line = []; if (c.length) out.push(make(c)); };
   const list = (kind: string, found: Node[]) => {
     const last = out.at(-1);
@@ -83,16 +85,79 @@ export function fromHtml(html: string): Node[] {
     else if (tag === 'PRE') { const t = (el.textContent ?? '').replace(/\r/g, '').replace(/\n$/, ''); if (t) out.push(N.pre.create(null, schema.text(t))); }
     else if (tag === 'TABLE') {
       const rows = [...(el as HTMLTableElement).rows].filter((r) => r.closest('table') === el).map((r) => [...r.cells].map((c) => flat(c)));
-      const wide = Math.max(0, ...rows.map((r) => r.length));
+      const wide = widest(rows);
       // A table of one cell is only layout.
       if (wide < 2) return walk(el, marks), flush();
-      out.push(tableOf([]).type.create(null, rows.map((r, i) => (i ? N.row : N.head).create(null, Array.from({ length: wide }, (_, c) => (i ? N.cell : N.title).create(null, r[c] ?? []))))));
+      // Filling up the short rows of a very large table would freeze the page, so its rows become lines.
+      room -= wide * rows.length;
+      if (room < 0) { for (const r of rows) { line = r.flatMap((c, i) => [...(i ? [schema.text(' ')] : []), ...c]); flush(); } return; }
+      out.push(N.table.create(null, rows.map((r, i) => (i ? N.row : N.head).create(null, Array.from({ length: wide }, (_, c) => (i ? N.cell : N.title).create(null, r[c] ?? []))))));
     } else { walk(el, marksOf(el, marks)); flush(); }
   });
   walk(page.body, []);
   flush();
   return out;
 }
+
+/**
+ * Content marked as copied from this editor. Any website can mark its own that way and set every value, so each block
+ * is built again with checked values and without the notes on the Markdown it came from.
+ */
+export function rebuilt(given: Fragment, depth = 0): Fragment {
+  const line = (v: unknown) => (typeof v === 'string' ? v.replace(/[\r\n\0]+/g, ' ') : ''), full = (v: unknown) => (typeof v === 'string' ? v.replace(/\r|\0/g, '') : '');
+  const one = <T,>(v: unknown, from: readonly T[], or: T) => (from.includes(v as T) ? (v as T) : or);
+  const check: Record<string, (a: Record<string, unknown>) => Record<string, unknown>> = {
+    heading: (a) => ({ level: one(a.level, [2, 3], 2) }),
+    quote: (a) => ({ kind: one(a.kind, ['note', 'tip', 'warning', null], null) }),
+    list: (a) => ({ kind: one(a.kind, ['bullets', 'numbers', 'checks'], 'bullets') }),
+    item: (a) => ({ done: a.done === true }),
+    pre: (a) => ({ info: line(a.info) }),
+    chart: (a) => ({ kind: one(a.kind, kinds, 'bar'), title: line(a.title) }),
+    details: (a) => ({ summary: line(a.summary) }),
+    diagram: (a) => ({ title: line(a.title), text: full(a.text) }),
+    embed: (a) => ({ kind: one(a.kind, ['video', 'api'], 'video'), value: line(a.value) }),
+    raw: (a) => ({ text: full(a.text) }),
+    status: (a) => ({ label: line(a.label), colour: one(a.colour, COLOURS, 'grey' as Colour) }),
+    page: (a) => ({ title: line(a.title), label: line(a.label) }),
+  };
+  const make = (n: Node, content: Fragment) => n.type.create(check[n.type.name]?.(n.attrs) ?? null, content, n.marks);
+  return Fragment.from(given.content.flatMap((n) => {
+    if (n.isText) return [n];
+    if (n.type !== N.details || depth < MAX_DEPTH) return [make(n, rebuilt(n.content, depth + (n.type === N.details ? 1 : 0)))];
+    // Blocks nested deeper than a page allows are laid out one after the other. A list of work, not a call for each level: there may be thousands.
+    const out: Node[] = [], todo = [n];
+    while (todo.length) {
+      const next = todo.pop()!;
+      if (next.type === N.details) for (let i = next.childCount - 1; i >= 0; i--) todo.push(next.child(i));
+      else out.push(make(next, rebuilt(next.content, depth)));
+    }
+    return out;
+  }));
+}
+
+/** A copied piece, built again. Its ends may be open no deeper than the content goes. */
+export function cleaned(slice: Slice): Slice {
+  const content = rebuilt(slice.content);
+  const deep = (side: 'firstChild' | 'lastChild') => { let n = 0; for (let at = content[side]; at && !at.isLeaf; at = at[side]) n++; return n; };
+  return new Slice(content, Math.min(slice.openStart, deep('firstChild')), Math.min(slice.openEnd, deep('lastChild')));
+}
+
+/** The words of copied blocks, for places that take only plain text. */
+export function plainOf(given: Fragment): string {
+  const words = (n: Node): string => n.textBetween(0, n.content.size, '\n', (leaf) => leaf.attrs.label || leaf.attrs.title || '');
+  const out = given.content.map((n, i): string => {
+    if (n.isInline) return n.isText ? n.text! : n.attrs.label || n.attrs.title;
+    if (n.type === N.list) return n.children.map((item, k) => `${n.attrs.kind === 'numbers' ? `${k + 1}.` : n.attrs.kind === 'checks' ? `[${item.attrs.done ? 'x' : ' '}]` : '-'} ${words(item)}`).join('\n');
+    if (n.type === N.table) return n.children.map((r) => r.children.map(words).join('\t')).join('\n');
+    if (n.isTextblock) return words(n);
+    return [n.attrs.summary ?? n.attrs.title, n.attrs.text ?? n.attrs.value, plainOf(n.content)].filter(Boolean).join('\n');
+  });
+  return given.firstChild?.isInline ? out.join('') : out.join('\n\n').trimEnd();
+}
+
+/** Whether words or drawings would be lost if the blocks were made to fit in a list or a table. */
+export const tooBig = (target: Node, nodes: readonly Node[]) => [N.item, N.title, N.cell].includes(target.type)
+  && nodes.some((n) => (closedOff(n) && n.type !== N.table && n.type !== N.pre));
 
 /** Copied content, shaped for the place it goes to. */
 export function sliceFor(target: Node, nodes: Node[]): Slice {

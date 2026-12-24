@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { DOMParser as Reader, type Node } from 'prosemirror-model';
 import { describe, expect, it } from 'vitest';
-import { schema, write } from '../src/web/doc';
-import { fromHtml, fromText, sliceFor } from '../src/web/paste';
+import { schema, toDoc, write } from '../src/web/doc';
+import { Fragment, Slice } from 'prosemirror-model';
+import { cleaned, fromHtml, fromText, plainOf, rebuilt, sliceFor, tooBig } from '../src/web/paste';
 
 const pasted = (html: string) => { const found = fromHtml(html); return found.length ? write(schema.node('doc', null, found)) : ''; };
 
@@ -30,6 +31,47 @@ describe('pasting', () => {
     expect(found.find((n) => n.type.name === 'status')!.attrs.colour).toBe('grey');
     expect(found.find((n) => n.type.name === 'embed')!.attrs.kind).toBe('video');
     expect(found.some((n) => n.type.name === 'quote')).toBe(false);
+  });
+
+  it('leaves unsafe links out while reading, not only while writing', () => {
+    const links: string[] = [];
+    fromHtml('<p><a href="javascript:x()">a</a><a href="http://x.example">b</a><a href="https://x.example">c</a></p>').forEach((n) => n.descendants((x) => { x.marks.forEach((m) => links.push(m.attrs.href)); }));
+    expect(links).toEqual(['https://x.example']);
+  });
+
+  it('turns a huge uneven table into lines', () => {
+    const start = performance.now(), found = fromHtml(`<table><tr>${'<td>a</td>'.repeat(1000)}</tr>${'<tr><td>b</td></tr>'.repeat(1000)}</table>`);
+    expect(found.every((n) => n.type.name === 'paragraph')).toBe(true);
+    expect(found.length).toBe(1001);
+    expect(performance.now() - start).toBeLessThan(4000);
+  });
+
+  it('builds copied blocks again, without hidden notes or odd values', () => {
+    const bad = schema.node('list', { src: '- [[Secret|a|hidden]]', gap: 3e8, kind: 5 }, [schema.node('item', { done: 'yes' }, [schema.text('a')])]);
+    const chart = schema.node('chart', { kind: { x: 1 }, title: 'a\nb', src: 5 }, [schema.node('table', { src: 5 }, [schema.node('head', null, [schema.node('title')])])]);
+    const [list, drawn] = rebuilt(schema.node('doc', null, [bad, chart]).content).content;
+    expect(list.attrs).toEqual({ src: null, gap: 1, kind: 'bullets' });
+    expect(list.firstChild!.attrs.done).toBe(false);
+    expect([drawn.attrs, drawn.firstChild!.attrs.src]).toEqual([{ src: null, gap: 1, kind: 'bar', title: 'a b' }, null]);
+  });
+
+  it('lays out blocks nested thousands deep, and closes the ends of the slice', () => {
+    let n = schema.node('paragraph', null, [schema.text('hello')]);
+    for (let i = 0; i < 3000; i++) n = schema.node('details', { summary: 's' }, [n]);
+    const { content, openStart } = cleaned(new Slice(Fragment.from(n), 3001, 3001));
+    let deep = 0;
+    for (let at = content.firstChild; at && !at.isLeaf; at = at.firstChild) deep++;
+    expect([deep, openStart]).toEqual([7, 7]);
+    expect(content.textBetween(0, content.size)).toBe('hello');
+  });
+
+  it('keeps every word when copied as plain text', () => {
+    expect(plainOf(toDoc('Ask [[On-call]] when {status:Blocked|red} please\n\n1. a\n2. b\n\n| x | y |\n|---|---|\n\n@[video](Tour)').content).trim()).toBe('Ask On-call when Blocked please\n\n1. a\n2. b\n\nx\ty\n\nTour');
+  });
+
+  it('knows what cannot go inside a list or a table', () => {
+    const video = fromText('@[video](x)');
+    expect([tooBig(schema.nodes.item.create(), video), tooBig(schema.nodes.cell.create(), video), tooBig(schema.nodes.paragraph.create(), video), tooBig(schema.nodes.item.create(), fromText('a\n\nb'))]).toEqual([true, true, false, false]);
   });
 
   it('fits what is pasted to the place it goes', () => {

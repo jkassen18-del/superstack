@@ -1,5 +1,5 @@
 import type { Node } from 'prosemirror-model';
-import { EditorState, TextSelection } from 'prosemirror-state';
+import { AllSelection, EditorState, NodeSelection, TextSelection } from 'prosemirror-state';
 import { describe, expect, it } from 'vitest';
 import { blocks, matching, templates } from '../src/web/blocks';
 import { beside, insert, linkAt, removeHolder, tableEdits, turn } from '../src/web/commands';
@@ -92,6 +92,74 @@ describe('pages in the visual editor', () => {
   });
 });
 
+describe('limits and awkward text', () => {
+  const quick = (work: () => unknown) => { const start = performance.now(); work(); return performance.now() - start; };
+
+  it('keeps an uneven table as text instead of filling it up', () => {
+    const body = `|${'a|'.repeat(1500)}\n${'|\n'.repeat(1500)}End`;
+    let doc!: Node;
+    expect(quick(() => { doc = toDoc(body); })).toBeLessThan(1000);
+    expect(doc.firstChild!.type.name).toBe('raw');
+    expect(write(doc)).toBe(body);
+    // Many smaller ones share one limit.
+    let cells = 0;
+    toDoc(`|${'a|'.repeat(60)}\n${'|\n'.repeat(60)}\n`.repeat(200)).descendants((n) => { cells += n.type.name === 'cell' ? 1 : 0; });
+    expect(cells).toBeLessThanOrEqual(20_000);
+  });
+
+  it('writes thousands of empty lines and marks quickly', () => {
+    const lines = toDoc(`a${'\n'.repeat(60_000)}b${'\n'.repeat(60_000)}`);
+    expect(quick(() => write(lines))).toBeLessThan(500);
+    const marks = typed(toDoc('`a` *b* '.repeat(6000)));
+    expect(quick(() => write(marks))).toBeLessThan(3000);
+  });
+
+  it('gives back every table, whatever the cells hold', () => {
+    const r = random(5), parts = ['`', '``', '|', '\\', '*', '**', 'a', ' ', '5`', '[', ']', '{', 'x y', '\\|', '-'];
+    for (let n = 0; n < 4000; n++) {
+      const wide = 1 + r(4), text = () => Array.from({ length: r(5) }, () => parts[r(parts.length)]).join('').trim();
+      const inline = () => { const words = text(); return words ? [schema.text(words, r(4) ? [] : [schema.marks.code.create()])] : []; };
+      const row = (head: boolean) => schema.node(head ? 'head' : 'row', null, Array.from({ length: wide }, () => schema.node(head ? 'title' : 'cell', null, inline())));
+      const table = schema.node('table', null, [row(true), row(false), row(false)]), out = write(schema.node('doc', null, [table])), again = toDoc(out).firstChild!;
+      const all = (t: Node) => t.children.map((x) => x.children.map((c) => c.textContent.replace(/\s+/g, ' ').trim()));
+      expect(all(again), out).toEqual(all(table));
+    }
+  });
+
+  it('keeps cells apart when a label, a link or an address holds a backtick', () => {
+    const { status, page } = schema.nodes, link = schema.text('here', [schema.marks.link.create({ href: 'https://x.example/`a' })]);
+    for (const odd of [status.create({ label: '5`', colour: 'red' }), page.create({ title: 'A`', label: '' }), page.create({ title: 'A', label: 'b`' }), link]) {
+      const row = (kind: string, cell: string, words: Node[][]) => schema.node(kind, null, words.map((w) => schema.node(cell, null, w)));
+      const table = schema.node('table', null, [row('head', 'title', [[], [], []]), row('row', 'cell', [[odd], [schema.text('6`')], [schema.text('z')]])]);
+      const last = toDoc(write(schema.node('doc', null, [table]))).firstChild!.child(1);
+      expect(last.children.map((c) => c.textContent).slice(1)).toEqual(['6`', 'z']);
+      expect(last.firstChild!.childCount).toBe(1);
+    }
+  });
+
+  it('keeps pipes and escapes in table rows readable', () => {
+    const cells = (row: string) => toDoc(`${row}\n|---|`).firstChild!.firstChild!.children.map((c) => c.textContent);
+    expect(cells('| `a|b` | c\\|d | e |')).toEqual(['a|b', 'c|d', 'e']);
+    expect(cells('| 5\\` | 6\\` | x |')).toEqual(['5`', '6`', 'x']);
+    expect(cells('| a |  |')).toEqual(['a', '']);
+  });
+
+  it('keeps the words of a line that starts with awkward code', () => {
+    for (const words of ['a``b`c', '```', '`a``b```c']) {
+      const doc = schema.node('doc', null, [schema.node('paragraph', null, [schema.text(words, [schema.marks.code.create()]), schema.text(' end')])]);
+      expect(toDoc(write(doc)).textContent).toBe(`${words} end`);
+    }
+  });
+
+  it('shows every part of a page link', () => expect(wordsOf('[[a|b|hidden]]')).toBe('b|hidden'));
+
+  it('does not rewrite an expandable block because of the empty line at its end', () => {
+    const body = ':::details S\n| a |\n|---|\n:::\n\nx', doc = toDoc(body), box = doc.firstChild!;
+    const longer = box.type.create(box.attrs, [...box.children, schema.node('paragraph')]);
+    expect(write(doc.type.create(null, [longer, ...doc.children.slice(1)]))).toBe(body);
+  });
+});
+
 describe('editing commands', () => {
   const at = (body: string, find: string, end = find) => {
     const doc = toDoc(body);
@@ -107,6 +175,33 @@ describe('editing commands', () => {
     expect(after(at('1. a\n2. b\n3. c', 'b'), turn(list('numbers')))).toBe('1. a\n\nb\n\n1. c');
     expect(after(at('1. a\n2. b\n\nc', 'c'), turn(list('numbers')))).toBe('1. a\n2. b\n3. c');
     expect(after(at('- **a**', 'a'), turn({ type: schema.nodes.heading, attrs: { level: 3 } }))).toBe('### **a**');
+  });
+
+  it('changes a whole page that starts with a list', () => {
+    const all = (body: string) => { const doc = toDoc(body); return EditorState.create({ doc, selection: new AllSelection(doc) }); };
+    expect(after(all('- a\n- b\n\nText'), turn({ type: schema.nodes.quote, attrs: { kind: null } }))).toBe('> a\n\n> b\n\n> Text');
+    expect(after(all('- a\n- b\n\nText'), turn({ type: schema.nodes.heading, attrs: { level: 2 } }))).toBe('## a\n\n## b\n\n## Text');
+  });
+
+  it('keeps the selected words when a label, a page link or bold is inserted', () => {
+    const use = (name: string, from = 'waiting', to = from) => { const s = at('It is waiting now\n\nLast', from, to); return write(s.apply(insert(s, blocks.find((b) => b.name === name)!)).doc); };
+    expect(use('Status')).toBe('It is {status:waiting|blue} now\n\nLast');
+    expect(use('Page link')).toBe('It is [[waiting]] now\n\nLast');
+    expect(use('Bold')).toBe('It is **waiting** now\n\nLast');
+    expect(use('Status', 'waiting', 'Last')).toBe('It is waiting now\n\nLast{status:In progress|blue}');
+  });
+
+  it('puts a label after a drawing, a video or code instead of replacing it', () => {
+    const status = blocks.find((b) => b.name === 'Status')!;
+    const doc = toDoc('@[video](Tour)\n\nEnd'), chosen = EditorState.create({ doc, selection: NodeSelection.create(doc, 0) });
+    expect(write(chosen.apply(insert(chosen, status)).doc)).toBe('@[video](Tour)\n\n{status:In progress|blue}\n\nEnd');
+    const code = at('```js\nlet a\n```\n\nEnd', 'let a');
+    expect(write(code.apply(insert(code, status)).doc)).toBe('```js\nlet a\n```\n\n{status:In progress|blue}\n\nEnd');
+  });
+
+  it('puts the cursor after a new video, so typing does not replace it', () => {
+    const s = at('Text', ''), next = s.apply(insert(s, blocks.find((b) => b.name === 'Video')!));
+    expect(write(next.apply(next.tr.insertText('hello')).doc)).toMatch(/@\[video\]\(.+\)\n\nhello$/);
   });
 
   it('adds and removes rows and columns, and always keeps a heading row', () => {

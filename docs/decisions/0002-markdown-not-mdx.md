@@ -28,6 +28,8 @@ back.
 - A block nobody touched is written back exactly as it was. Markdown the visual
   mode cannot show is kept as a plain text block.
 - If marks cannot be written exactly, a mark may be dropped but a word may not.
+- A backslash that is not needed may go when a block is changed. Tables over
+  4,000 cells can only be changed in Markdown.
 - Pasted HTML is read into the same fixed set of blocks. Styles, scripts, images,
   frames and unsafe links are left behind.
 - The visual mode is a convenience, not a security boundary. The server checks
