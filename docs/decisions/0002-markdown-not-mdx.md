@@ -17,3 +17,20 @@ diagram at a time, and is stopped after 3 seconds of continuous work. Diagrams
 are drawn only when the reader is near them. Only the kinds in the insert menu
 are allowed, which helps but does not replace the time limit. The Content-Security-Policy must allow `data:` images and
 workers from this site (`img-src 'self' data:; worker-src 'self'`).
+
+## Two ways to write, one stored format
+
+Most people cannot write Markdown, so the editor opens in a visual mode and
+Markdown is a switch. Markdown remains the only stored format. The visual mode
+reads the Markdown into a fixed set of blocks (`src/web/doc.ts`) and writes it
+back.
+
+- A block nobody touched is written back exactly as it was. Markdown the visual
+  mode cannot show is kept as a plain text block.
+- If marks cannot be written exactly, a mark may be dropped but a word may not.
+- Pasted HTML is read into the same fixed set of blocks. Styles, scripts, images,
+  frames and unsafe links are left behind.
+- The visual mode is a convenience, not a security boundary. The server checks
+  the saved Markdown whichever way it was written.
+
+It uses ProseMirror (MIT), loaded only when someone edits.

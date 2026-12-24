@@ -1,8 +1,9 @@
-import { useMemo, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react';
+import { lazy, Suspense, useMemo, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react';
 import { Avatar, Dialog, HistoryDialog, Level, LevelPicker, ShareDialog, ThemeDialog } from './dialogs';
 import { Endpoint, ImportDialog, TeamApis } from './ApiView';
 import { Boundary } from './Boundary';
-import { blocks, type Block } from './blocks';
+import { blocks, matching, type Block } from './blocks';
+import { Menu, step } from './Menu';
 import { Comments, Labels } from './collab';
 import { edgesOf, linkTitles } from './graph';
 import { GraphView } from './GraphView';
@@ -243,6 +244,11 @@ function caret(el: HTMLTextAreaElement, index: number) {
   return { x, y: top + line + 250 > el.clientHeight ? Math.max(4, top - 254) : top + line };
 }
 
+/** Loaded when someone edits, so reading a page stays quick. */
+const VisualEditor = lazy(() => import('./VisualEditor').then((m) => ({ default: m.VisualEditor })));
+const MODE = 'editor-mode';
+const savedMode = () => { try { return localStorage.getItem(MODE) === 'markdown' ? 'markdown' : 'visual'; } catch { return 'visual'; } };
+
 export function EditView({ page }: { page: Page }) {
   const app = useApp();
   const doc = useDoc(page.team);
@@ -257,25 +263,31 @@ export function EditView({ page }: { page: Page }) {
     if (page.draftFrom) app.changePage(page.id, { title: t.trim() || 'Untitled', body: b });
     else app.keep(page.id, t !== page.title || b !== page.body ? { title: t, body: b } : undefined);
   };
+  const [mode, setMode] = useState<'visual' | 'markdown'>(savedMode);
+  const choose = (next: typeof mode) => { setMode(next); try { localStorage.setItem(MODE, next); } catch { /* The choice then lasts until the page closes. */ } };
+  /** A new number starts the visual editor again from the text. */
+  const [round, setRound] = useState(0);
   const [show, setShow] = useState<'write' | 'read'>('write');
   const [asking, setAsking] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
   const [slash, setSlash] = useState<{ from: number; query: string; at: number; x: number; y: number }>();
   if (!canEdit(page, team)) return <div className="blank"><h1>You can read this page, not edit it</h1><p>Ask an owner of {team.name} for the editor role.</p><a className="button" href={`#p-${page.id}`}>Back to the page</a></div>;
-  const insert = ({ before, after = '', sample }: Block, from?: number) => {
+  const insert = ({ before, after = '', sample, inline }: Block, from?: number) => {
+    const own = !inline;
     const el = area.current!;
     const b = el.selectionEnd, a = from ?? el.selectionStart;
     const text = (from === undefined && body.slice(a, b)) || sample;
-    const start = a + before.length;
+    // A block needs a line of its own. Words such as bold text go where the cursor is.
+    const lead = own && body.slice(0, a).match(/[^\n]$/) ? '\n\n' : '';
+    const start = a + lead.length + before.length;
     setSlash(undefined);
     el.focus();
     el.setSelectionRange(a, b);
     // Typing it in, rather than replacing the value, keeps the browser's undo working.
-    if (!document.execCommand('insertText', false, before + text + after)) update(title, body.slice(0, a) + before + text + after + body.slice(b));
+    if (!document.execCommand('insertText', false, lead + before + text + after)) update(title, body.slice(0, a) + lead + before + text + after + body.slice(b));
     requestAnimationFrame(() => el.setSelectionRange(start, start + text.length));
   };
-  const found = slash ? blocks.filter((x) => (slash.query || !x.more) && x.name.toLowerCase().includes(slash.query.toLowerCase()))
-    .sort((a, b) => Number(b.name.toLowerCase().startsWith(slash.query.toLowerCase())) - Number(a.name.toLowerCase().startsWith(slash.query.toLowerCase()))) : [];
+  const found = slash ? matching(slash.query) : [];
   /** Opens the block menu when a line starts with `/`. */
   const look = () => {
     const el = area.current!, hit = /(?:^|\n)\/([a-z ]{0,20})$/i.exec(el.value.slice(0, el.selectionStart));
@@ -287,18 +299,24 @@ export function EditView({ page }: { page: Page }) {
   const changed = body !== page.body || title !== (page.title === 'Untitled' ? '' : page.title);
   const blocked = !page.draftFrom && !canPublish(page.visibility, team);
   return (
-    <div className="editor" data-show={show}>
+    <div className="editor" data-show={show} data-mode={mode}>
       <header>
         <a className="button" href={page.body || !page.draftFrom ? `#p-${page.id}` : `#d-${team.id}`}>Close</a>
-        {changed && !page.draftFrom && <button className="button" onClick={() => { update(page.title, page.body); app.notify('Changes discarded'); }}>Discard changes</button>}
+        {changed && !page.draftFrom && <button className="button" onClick={() => { update(page.title, page.body); setRound(round + 1); app.notify('Changes discarded'); }}>Discard changes</button>}
         <span className="hint">{page.draftFrom ? 'Kept in your drafts' : changed ? 'Kept for you, not published' : 'No changes yet'}</span>
-        <div className="toggle" role="group" aria-label="Editor view"><button aria-pressed={show === 'write'} onClick={() => setShow('write')}>Write</button><button aria-pressed={show === 'read'} onClick={() => setShow('read')}>Read</button></div>
+        <div className="modes" role="group" aria-label="Way of writing"><button aria-pressed={mode === 'visual'} onClick={() => choose('visual')}>Visual</button><button aria-pressed={mode === 'markdown'} onClick={() => choose('markdown')}>Markdown</button></div>
+        {mode === 'markdown' && <div className="toggle" role="group" aria-label="Editor view"><button aria-pressed={show === 'write'} onClick={() => setShow('write')}>Write</button><button aria-pressed={show === 'read'} onClick={() => setShow('read')}>Read</button></div>}
         {blocked ? <span className="hint">A {team.name} owner must publish public pages</span> : <MainButton text="Publish" disabled={!title.trim() || !body.trim() || !changed && !page.draftFrom} onClick={() => setAsking(true)} />}
       </header>
       <div className="panes">
         <div className="write">
           <label className="sr" htmlFor="title">Title</label>
           <input id="title" value={title} onChange={(e) => update(e.target.value, body)} placeholder="Page title" />
+          {mode === 'visual' ? (
+            <Boundary reset={`${round}`} fallback={<p className="hint wide">This page cannot be shown in the visual editor. Your text is kept: choose Markdown above to change it.</p>}>
+              <Suspense fallback={<p className="hint wide" role="status">Opening the editor</p>}><VisualEditor key={round} body={body} onChange={(b) => update(title, b)} preview={doc} titles={app.pages.filter((x) => x.id !== page.id).map((x) => x.title)} /></Suspense>
+            </Boundary>
+          ) : <>
           <div className="tools" role="toolbar" aria-label="Insert">
             {blocks.filter((x) => !x.more).map((x) => <button key={x.name} title={x.about} onClick={() => insert(x)}>{x.name}</button>)}
           </div>
@@ -308,19 +326,15 @@ export function EditView({ page }: { page: Page }) {
               onBlur={() => setSlash(undefined)} onScroll={() => setSlash(undefined)}
               onKeyDown={(e) => {
                 if (!slash || !found.length) return;
-                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setSlash({ ...slash, at: (slash.at + (e.key === 'ArrowDown' ? 1 : -1) + found.length) % found.length }); }
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setSlash({ ...slash, at: step(e.key, slash.at, found.length) }); }
                 if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); insert(found[slash.at], slash.from); }
                 if (e.key === 'Escape') { e.preventDefault(); setSlash(undefined); }
               }} />
-            {slash && !!found.length && (
-              <ul className="slash" role="listbox" tabIndex={0} aria-label="Insert a block" style={{ left: slash.x, top: slash.y }}>
-                {found.map((x, i) => <li key={x.name} role="option" aria-selected={i === slash.at} ref={(el) => { if (i === slash.at) el?.scrollIntoView({ block: 'nearest' }); }} onMouseDown={(e) => { e.preventDefault(); insert(x, slash.from); }}><strong>{x.name}</strong><small>{x.about}</small></li>)}
-              </ul>
-            )}
-            <span className="sr" role="status">{slash && found.length ? `${found[slash.at].name}, ${slash.at + 1} of ${found.length}. Press Enter to insert.` : ''}</span>
+            {slash && <Menu label="Insert a block" found={found} at={slash.at} x={slash.x} y={slash.y} pick={(x) => insert(x, slash.from)} />}
           </div>
+          </>}
         </div>
-        <div className="read" tabIndex={0} role="region" aria-label="Preview"><h1>{title || 'Untitled'}</h1><div className="doc"><Boundary reset={body} fallback={<p className="hint">This text cannot be previewed yet. Your writing is kept.</p>}>{doc(body)}</Boundary></div></div>
+        {mode === 'markdown' && <div className="read" tabIndex={0} role="region" aria-label="Preview"><h1>{title || 'Untitled'}</h1><div className="doc"><Boundary reset={body} fallback={<p className="hint">This text cannot be previewed yet. Your writing is kept.</p>}>{doc(body)}</Boundary></div></div>}
       </div>
       {asking && <PublishDialog page={page} team={team} body={body} title={title.trim()} onClose={() => setAsking(false)} />}
     </div>

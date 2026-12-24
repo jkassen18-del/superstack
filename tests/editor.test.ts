@@ -1,0 +1,138 @@
+import type { Node } from 'prosemirror-model';
+import { EditorState, TextSelection } from 'prosemirror-state';
+import { describe, expect, it } from 'vitest';
+import { blocks, matching, templates } from '../src/web/blocks';
+import { beside, insert, linkAt, removeHolder, tableEdits, turn } from '../src/web/commands';
+import { schema, toDoc, write } from '../src/web/doc';
+import { readInline, wordsOf, writeInline, type Piece } from '../src/web/inline';
+import { pages } from '../src/web/sample';
+
+/** Repeatable random numbers, so a failure can be run again. */
+const random = (seed: number) => (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+const trim = (s: string) => s.replace(/(\n[ \t]*)+$/, '');
+/** Every word, label and field on the page, in order. */
+const seen = (doc: Node) => {
+  let out = '';
+  doc.descendants((n) => { out += n.isText ? n.text : n.type.name === 'details' ? n.attrs.summary : n.isLeaf ? JSON.stringify([n.attrs.label, n.attrs.text, n.attrs.value, n.attrs.title]) : ''; });
+  return out.replace(/\s+/g, '');
+};
+/** The kinds of block, in order. Empty lines do not count. */
+const outline = (doc: Node) => { const out: string[] = []; doc.descendants((n) => { if (n.isBlock && !(n.type.name === 'paragraph' && !n.content.size)) out.push(`${n.type.name}${n.attrs.level ?? n.attrs.kind ?? ''}`); }); return out.join(' '); };
+/** The same page without any memory of its Markdown, as if someone had typed it all. */
+const typed = (n: Node): Node => (n.isText ? n : n.type.create('src' in n.attrs ? { ...n.attrs, src: null } : n.attrs, n.children.map(typed), n.marks));
+
+describe('text inside a block', () => {
+  it.each([
+    ['**a *b* c**', 'a |b|c', 'b,bi,b'], ['***x***', 'x', 'bi'], ['2*3*4', '2|3|4', ',i,'], ['a * b * c', 'a * b * c', ''], ['\\*no\\*', '*no*', ''], ['**Date:** x', 'Date:| x', 'b,'], ['`` a`b ``', 'a`b', ''],
+  ])('reads %s', (source, words, marks) => {
+    const found = readInline(source);
+    expect(found.map((p) => ('text' in p ? p.text : '')).join('|').replace(/\s\|/g, ' |').replace(/\|\s/g, '|')).toBe(words.replace(/\|\s/g, '|'));
+    expect(found.map((p) => `${p.strong ? 'b' : ''}${p.em ? 'i' : ''}`).join()).toBe(marks);
+  });
+
+  it.each(['*a ', '**a *', '`a``', '[[', '[a](', '{status:', 'a* ', '***a**b*', '\\'])('reads 100,000 times %j quickly', (part) => {
+    const start = performance.now();
+    readInline(part.repeat(100_000));
+    expect(performance.now() - start).toBeLessThan(3000);
+  });
+
+  it('never loses a word when it writes marks', () => {
+    const r = random(7), pick = <T,>(from: T[]) => from[r(from.length)];
+    for (let n = 0; n < 4000; n++) {
+      const pieces: Piece[] = Array.from({ length: 1 + r(5) }, () => ({
+        ...(r(3) === 0 && { strong: true as const }), ...(r(3) === 0 && { em: true as const }), ...(r(4) === 0 && { href: pick(['https://a.example/(x)', '#p-1', 'javascript:alert(1)']) }),
+        ...pick<Piece>([{ type: 'text', text: pick(['word', ' a b ', '*', '[a](b)', '\\', '`', '{status:q}', '[[z]]', '**']) }, { type: 'code', text: pick(['x', 'a`b', '`', '[x']) }, { type: 'status', label: 'Go', colour: 'red' }, { type: 'page', title: 'T', label: 'L' }]),
+      }));
+      const out = writeInline(pieces);
+      expect(wordsOf(out), out).toBe(pieces.map((p) => ('text' in p ? p.text : p.label)).join(''));
+      expect(out).not.toContain('](javascript');
+    }
+  });
+});
+
+describe('pages in the visual editor', () => {
+  it('writes every sample page, template and block back exactly', () => {
+    for (const body of [...pages.map((p) => p.body), ...templates.map((t) => t.body), ...blocks.map((b) => b.before + b.sample + (b.after ?? ''))]) expect(write(toDoc(body))).toBe(trim(body));
+  });
+
+  it('writes the same blocks when nothing is remembered', () => {
+    for (const body of [...pages.map((p) => p.body), ...blocks.map((b) => b.before + b.sample + (b.after ?? ''))]) {
+      const doc = toDoc(body), again = toDoc(write(typed(doc)));
+      expect([outline(again), seen(again)]).toEqual([outline(doc), seen(doc)]);
+    }
+  });
+
+  it('keeps every word of broken and mixed Markdown', () => {
+    const lines = ['', '', 'text **b** x', '## Head', '### Sub', '- a', '- [ ] t', '- [x] d', '1. n', '> q', '> [!TIP] t', '| a | b |', '|---|---|', '| c \\| `x|y` |', ':::', ':::details Sum', ':::chart bar T', '```', '````', '```mermaid Z', '```js', '@[video](V)', '@[api](GET /x)', '  lead', '# x', '- ', '{status:A|red} [[P|l]]', '\\# no', '|', '*a', '`'];
+    const r = random(11);
+    for (let n = 0; n < 2500; n++) {
+      const body = Array.from({ length: 1 + r(14) }, () => lines[r(lines.length)]).join('\n'), doc = toDoc(body);
+      doc.check();
+      expect(seen(toDoc(write(doc))), body).toBe(seen(doc));
+      const fresh = write(typed(doc));
+      expect(seen(toDoc(fresh)), body).toBe(seen(doc));
+      expect(write(toDoc(fresh)), body).toBe(fresh);
+    }
+  });
+
+  it('changes only the block that was edited', () => {
+    const body = '##  Odd   spacing \n\n*  star\n1) not a list\n\n|a|b|\n|:-|-:|\n|1|2|\n\nEdit me', doc = toDoc(body);
+    expect(write(EditorState.create({ doc }).tr.insertText('!', doc.content.size - 1).doc)).toBe(`${body}!`);
+  });
+
+  it.each(['## no', '- no', '1. no', '> no', '| no', ':::', '```', '@[video](x)', '- [ ] no', ':::chart bar'])('keeps typed %j as plain text', (words) => {
+    const doc = schema.node('doc', null, [schema.node('paragraph', null, [schema.text(words)])]), again = toDoc(write(doc));
+    expect([again.firstChild!.type.name, again.textContent]).toEqual(['paragraph', words]);
+  });
+
+  it('writes tables with pipes, and code that holds a fence', () => {
+    expect(toDoc(write(typed(toDoc('| a \\| b | c |\n|---|---|\n| `x\\|y` | 2 |')))).textContent).toBe('a | bcx|y2');
+    const code = schema.node('doc', null, [schema.node('pre', null, [schema.text('```\nin\n```')])]);
+    expect(toDoc(write(code)).firstChild!.textContent).toBe('```\nin\n```');
+  });
+});
+
+describe('editing commands', () => {
+  const at = (body: string, find: string, end = find) => {
+    const doc = toDoc(body);
+    let a = 0, b = 0;
+    doc.descendants((n, pos) => { if (n.isText && n.text!.includes(find)) a ||= pos + n.text!.indexOf(find); if (n.isText && n.text!.includes(end)) b = pos + n.text!.indexOf(end) + end.length; });
+    return EditorState.create({ doc, selection: TextSelection.create(doc, a, b) });
+  };
+  const after = (state: EditorState, command: (s: EditorState, d: (tr: typeof state.tr) => void) => boolean) => { let next = state; const did = command(state, (tr) => { next = state.apply(tr); }); return did ? write(next.doc) : false; };
+  const list = (kind: string) => ({ type: schema.nodes.list, attrs: { kind } });
+
+  it('turns lines into a list and back, and joins a list beside them', () => {
+    expect(after(at('a\n\nb\n\nc', 'a', 'b'), turn(list('numbers')))).toBe('1. a\n2. b\n\nc');
+    expect(after(at('1. a\n2. b\n3. c', 'b'), turn(list('numbers')))).toBe('1. a\n\nb\n\n1. c');
+    expect(after(at('1. a\n2. b\n\nc', 'c'), turn(list('numbers')))).toBe('1. a\n2. b\n3. c');
+    expect(after(at('- **a**', 'a'), turn({ type: schema.nodes.heading, attrs: { level: 3 } }))).toBe('### **a**');
+  });
+
+  it('adds and removes rows and columns, and always keeps a heading row', () => {
+    const table = '| a | b |\n|---|---|\n| 1 | 2 |';
+    expect(after(at(table, '1'), tableEdits.rowBelow)).toBe(`${table}\n|  |  |`);
+    expect(after(at(table, '1'), tableEdits.columnRight)).toBe('| a |  | b |\n|---|---|---|\n| 1 |  | 2 |');
+    expect(after(at(table, 'a'), tableEdits.deleteRow)).toBe('| 1 | 2 |\n|---|---|');
+    expect(after(at(table, '2'), tableEdits.deleteColumn)).toBe('| a |\n|---|\n| 1 |');
+    expect(after(at('| a |\n|---|', 'a'), tableEdits.deleteRow)).toBe(false);
+    expect(after(at('| a |\n|---|', 'a'), tableEdits.deleteColumn)).toBe(false);
+    expect(after(at(table, '1'), removeHolder)).toBe('');
+  });
+
+  it('inserts every block from the menu, in a line, a list, a table and an expandable block', () => {
+    for (const block of blocks) for (const body of ['Word', '- Word', '| Word | b |\n|---|---|', ':::details S\nWord\n:::']) {
+      const next = EditorState.create({ doc: at(body, 'Word').doc }).apply(insert(at(body, 'Word'), block));
+      next.doc.check();
+      expect(seen(toDoc(write(next.doc))), `${block.name} in ${body}`).toBe(seen(next.doc));
+    }
+  });
+
+  it('adds a line beside a block, and finds a link', () => {
+    expect(after(at(':::details S\nin\n:::', 'in'), (s, d) => beside(1)(s, (tr) => d(tr.insertText('out'))))).toBe(':::details S\nin\n:::\n\nout');
+    expect(linkAt(at('a [b **c**](https://x.example) d', 'b'))?.href).toBe('https://x.example');
+    expect(linkAt(at('a [b](https://x.example) d', ' d', ' d'))?.href).not.toBe('');
+  });
+
+  it('puts names that start with the typed letters first', () => expect(matching('ta')[0].name).toBe('Table'));
+});

@@ -505,3 +505,43 @@ h1, h2, .site-cards h3, .page-list strong, .crumbs span { overflow-wrap: anywher
   .graph-page { height: auto; } .graph-page > .graph { flex: none; height: 340px; }
   .actions { position: static; transform: none; display: flex; flex-wrap: wrap; width: fit-content; margin-block: 16px; }
 }
+
+/* Visual editor */
+.modes { display: flex; padding: 2px; border: 1px solid var(--line); border-radius: 8px; }
+.modes button { min-height: 28px; padding: 0 10px; border-radius: 6px; color: var(--soft); font-weight: 500; }
+.modes button[aria-pressed='true'] { background: var(--hover); color: var(--ink); }
+.editor[data-mode='visual'] .panes { grid-template-columns: minmax(0, 1fr); }
+.editor[data-mode='visual'] .write { display: flex; border: 0; }
+.editor[data-mode='visual'] #title { width: 100%; max-width: 776px; margin-inline: auto; }
+.visual { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.visual > .tools { justify-content: safe center; }
+.visual > .about { border-top: 0; min-height: 41px; align-items: center; gap: 2px 8px; }
+.tools button[aria-pressed='true'] { background: var(--hover); color: var(--ink); }
+.visual select, .visual .tools input, .fields input, .part textarea { min-height: 32px; padding: 0 8px; border: 1px solid var(--edge); border-radius: 6px; background: var(--bg); color: var(--ink); font: inherit; font-size: 14px; letter-spacing: 0; }
+.visual .tools label, .fields label, .visual form, .fields { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.visual label > span { font-size: 13px; color: var(--soft); }
+.visual [role='alert'] { font-size: 13px; }
+.visual > .tools > span { display: contents; }
+.visual > .area { display: block; flex: 1; overflow-y: auto; }
+.visual select, .fields select { width: auto; }
+.surface { min-height: 100%; padding: 22px 28px 120px; cursor: text; }
+.surface > .doc { max-width: 720px; margin-inline: auto; outline: none; white-space: pre-wrap; word-wrap: break-word; font-variant-ligatures: none; }
+.surface .checks .box { cursor: pointer; }
+.surface ul:not(.checks) .box, .surface ol .box { display: none; }
+.surface .checks .words { flex: 1; min-width: 0; }
+.surface td, .surface th { min-width: 72px; position: relative; }
+.surface td, .surface th { border: 1px solid var(--line); padding: 8px 10px; }
+.surface .empty::before { content: attr(data-say); float: left; height: 0; color: var(--soft); pointer-events: none; }
+.page-link { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.surface .status { cursor: pointer; }
+.ProseMirror-selectednode { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+.part { padding: 14px; border: 1px solid var(--line); border-radius: 10px; white-space: normal; }
+.part > div > * + *, .part > div + div { margin-top: 12px; }
+.part > div + div { white-space: pre-wrap; }
+.part[data-part='details'] > div + div > * + * { margin-top: 16px; }
+.fields label { flex: 1 1 200px; } .fields input { flex: 1; min-width: 0; } .fields label:has(select) { flex: none; }
+.part textarea { display: block; width: 100%; padding: 10px; font: 14px/1.6 ui-monospace, 'SF Mono', Menlo, monospace; resize: vertical; }
+/* The fields above already show the title, and the table below the numbers. */
+.shown figcaption, .shown details, .shown .chart-fault .table { display: none; }
+.hint.wide { padding: 24px 28px; }
+@media (max-width: 640px) { .surface { padding-inline: 18px; } .visual > .tools { flex-wrap: nowrap; justify-content: start; overflow-x: auto; } .visual > .tools > * { flex: none; } .visual > .tools form { flex-wrap: nowrap; } }

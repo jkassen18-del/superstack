@@ -43,7 +43,7 @@ function Shell() {
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (!document.querySelector('dialog[open]:not(.palette)')) setFind((open) => (open === undefined ? '' : undefined)); }
+      if (!e.defaultPrevented && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (!document.querySelector('dialog[open]:not(.palette)')) setFind((open) => (open === undefined ? '' : undefined)); }
       if (e.key === 'Escape' && menu) { setMenu(false); focusSoon('.topbar button', true); }
     };
     window.addEventListener('keydown', key);

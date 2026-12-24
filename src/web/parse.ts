@@ -41,12 +41,14 @@ function read(lines: string[], i: number, depth: number, repairs: { left: number
     const add = (block: Block extends infer B ? B extends Block ? Omit<B, 'from' | 'to'> : never : never) => blocks.push({ ...block, from, to: i } as Block);
     if (!line.trim()) { i++; continue; }
     if (depth && ends(line)) return { blocks, next: i + 1, closed: true };
-    if (line.startsWith('```')) {
+    const fence = /^`{3,}/.exec(line)?.[0];
+    if (fence) {
       i++;
-      const text = take((l) => !l.startsWith('```')).join('\n'), closed = i < lines.length;
+      // A longer fence can hold lines that start with three backticks.
+      const text = take((l) => !l.startsWith(fence)).join('\n'), closed = i < lines.length;
       if (closed) i++;
-      const diagram = /^```mermaid(?:\s+(.*))?$/.exec(line.trimEnd());
-      add(diagram ? { type: 'diagram', title: (diagram[1] ?? '').trim(), text, closed } : { type: 'code', info: line.slice(3).trim(), text, closed });
+      const diagram = /^mermaid(?:\s+(.*))?$/.exec(line.slice(fence.length).trimEnd());
+      add(diagram ? { type: 'diagram', title: (diagram[1] ?? '').trim(), text, closed } : { type: 'code', info: line.slice(fence.length).trim(), text, closed });
     } else if (/^#{2,3} /.test(line)) {
       i++;
       add({ type: 'heading', level: line.startsWith('###') ? 3 : 2, text: line.replace(/^#+ /, '').trim() });
