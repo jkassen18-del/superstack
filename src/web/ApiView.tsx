@@ -1,9 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
 import { Dialog, Level, ShareDialog } from './dialogs';
+import { at, go } from './address';
 import { Icon } from './icons';
 import { buildRequest, MAX_SPEC, problems, snippets, type Field, type Operation, type Param, type Reply } from './openapi';
 import type { Team, Visibility } from './sample';
-import { canEdit, canPublish, go, levels, useApp, type TeamApi } from './state';
+import { canEdit, canPublish, levels, useApp, type TeamApi } from './state';
 import { MainButton } from './MainButton';
 
 const Method = ({ name }: { name: string }) => <span className="method" data-method={name}>{name}</span>;
@@ -16,7 +17,7 @@ export function Endpoint({ value, home }: { value: string; home: string }) {
   const [method, path] = value.trim().split(/\s+/);
   const op = [...apis].sort((a, b) => Number(b.team === home) - Number(a.team === home)).flatMap((a) => a.operations).find((o) => o.method === method?.toUpperCase() && o.path === path);
   if (!op) return <p className="endpoint missing"><code>{value}</code><small>This endpoint does not exist, or you cannot open it.</small></p>;
-  return <a className="endpoint" href={`#a-${op.id}`}><Method name={op.method} /><code>{op.path}</code><small>{op.summary}</small><Icon name="chevron" /></a>;
+  return <a className="endpoint" href={at(`/a/${op.id}`)}><Method name={op.method} /><code>{op.path}</code><small>{op.summary}</small><Icon name="chevron" /></a>;
 }
 
 const plural = (n: number) => `${n} endpoint${n === 1 ? '' : 's'}`;
@@ -26,7 +27,7 @@ function ApiList({ apis }: { apis: TeamApi[] }) {
   return (
     <ul className="page-list api-list">
       {apis.map((api) => (
-        <li key={api.id}><a href={`#api-${api.id}`}>
+        <li key={api.id}><a href={at(`/reference/${api.id}`)}>
           <i style={{ background: team(api.team).color }} /><strong>{api.title}</strong>
           <Level level={api.visibility} team={team(api.team).name} /><small>{plural(api.operations.length)}</small>
         </a></li>
@@ -53,15 +54,15 @@ export function ApiView({ api, operation }: { api: TeamApi; operation?: Operatio
   return (
     <div className="api" data-open={!!operation}>
       <aside aria-label="Endpoints">
-        <a className="up" href={`#apis-${api.team}`}><Icon name="chevron" />{team(api.team).name} APIs</a>
-        {siblings.length > 1 ? <select aria-label="API" value={api.id} onChange={(e) => go(`#api-${e.target.value}`)}>{siblings.map((a) => <option key={a.id} value={a.id}>{a.title}</option>)}</select> : <a className="api-name" href={`#api-${api.id}`}>{api.title}</a>}
+        <a className="up" href={at(`/apis/${api.team}`)}><Icon name="chevron" />{team(api.team).name} APIs</a>
+        {siblings.length > 1 ? <select aria-label="API" value={api.id} onChange={(e) => go(`/reference/${e.target.value}`)}>{siblings.map((a) => <option key={a.id} value={a.id}>{a.title}</option>)}</select> : <a className="api-name" href={at(`/reference/${api.id}`)}>{api.title}</a>}
         <input type="search" aria-label="Filter endpoints" placeholder="Filter endpoints" value={filter} onChange={(e) => setFilter(e.target.value)} />
         <nav aria-label="Endpoints">
-          {groups.map(([tag, ops]) => <section key={tag}><h2>{tag}</h2><ul>{ops.map((o) => <li key={o.id}><a href={`#a-${o.id}`} aria-current={o === operation ? 'page' : undefined}><Method name={o.method} /><span>{o.summary}</span></a></li>)}</ul></section>)}
+          {groups.map(([tag, ops]) => <section key={tag}><h2>{tag}</h2><ul>{ops.map((o) => <li key={o.id}><a href={at(`/a/${o.id}`)} aria-current={o === operation ? 'page' : undefined}><Method name={o.method} /><span>{o.summary}</span></a></li>)}</ul></section>)}
           {!groups.length && <p className="hint">No endpoint matches “{filter}”.</p>}
         </nav>
       </aside>
-      {operation ? <OperationView key={operation.id} op={operation} home={`#api-${api.id}`} server={server} sent={sent} onSend={(s) => setSent((all) => [s, ...all].slice(0, 6))} onServer={setServer} servers={api.servers} /> : <Overview api={api} />}
+      {operation ? <OperationView key={operation.id} op={operation} home={at(`/reference/${api.id}`)} server={server} sent={sent} onSend={(s) => setSent((all) => [s, ...all].slice(0, 6))} onServer={setServer} servers={api.servers} /> : <Overview api={api} />}
     </div>
   );
 }
@@ -80,7 +81,7 @@ function Overview({ api }: { api: TeamApi }) {
       </div>
       <p className="intro">{api.about}</p>
       <table className="endpoints"><thead><tr><th scope="col">Endpoint</th><th scope="col">What it does</th></tr></thead>
-        <tbody>{api.operations.map((o) => <tr key={o.id}><td><a href={`#a-${o.id}`}><Method name={o.method} /><code>{o.path}</code></a></td><td>{o.summary}</td></tr>)}</tbody></table>
+        <tbody>{api.operations.map((o) => <tr key={o.id}><td><a href={at(`/a/${o.id}`)}><Method name={o.method} /><code>{o.path}</code></a></td><td>{o.summary}</td></tr>)}</tbody></table>
       {sharing && <ShareDialog page={api} team={team} onSave={(change) => app.changeApi(api.id, change)} onClose={() => setSharing(false)} />}
     </div>
   );
@@ -149,7 +150,7 @@ function OperationView({ op, home, server, servers, sent, onSend, onServer }: { 
             {reply.example !== undefined ? <pre tabIndex={0}><code>{typeof reply.example === 'string' ? reply.example : JSON.stringify(reply.example, null, 2)}</code></pre> : <p className="hint">This response has no body.</p>}
           </div>
         )}
-        {!!sent.length && <div className="recent"><h2>Recent</h2><ul>{sent.map((s, i) => <li key={i}><button onClick={() => { if (s.op.id === op.id) { setValues(s.values); setBody(s.body); setStatus(s.reply.status); setReply(s.reply); setTab('try'); } else go(`#a-${s.op.id}`); }}><Method name={s.op.method} /><span>{s.url}</span><Status code={s.reply.status} /></button></li>)}</ul></div>}
+        {!!sent.length && <div className="recent"><h2>Recent</h2><ul>{sent.map((s, i) => <li key={i}><button onClick={() => { if (s.op.id === op.id) { setValues(s.values); setBody(s.body); setStatus(s.reply.status); setReply(s.reply); setTab('try'); } else go(`/a/${s.op.id}`); }}><Method name={s.op.method} /><span>{s.url}</span><Status code={s.reply.status} /></button></li>)}</ul></div>}
       </section>
     </>
   );
@@ -163,7 +164,7 @@ export function ImportDialog({ team, onClose }: { team: Team; onClose: () => voi
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const load = (source: string) => {
-    try { const api = addApi(source, team, level); notify(`Imported ${plural(api.operations.length)} into ${team.name}`); onClose(); go(`#api-${api.id}`); } catch (e) { setError(e instanceof RangeError ? 'This specification is nested too deeply to show.' : (e as Error).message); }
+    try { const api = addApi(source, team, level); notify(`Imported ${plural(api.operations.length)} into ${team.name}`); onClose(); go(`/reference/${api.id}`); } catch (e) { setError(e instanceof RangeError ? 'This specification is nested too deeply to show.' : (e as Error).message); }
   };
   return (
     <Dialog title={`Add an API to ${team.name}`} onClose={onClose}>

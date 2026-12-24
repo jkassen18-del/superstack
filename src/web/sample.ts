@@ -1,3 +1,5 @@
+import { siteTeam, website } from './website';
+
 /** Invented sample content for the UI preview. Replaced by the API in OFF-146 and OFF-147. */
 export type Visibility = 'public' | 'company' | 'team' | 'private';
 /** `none`: you are not in this team, so you see only what it opens to others. */
@@ -84,6 +86,7 @@ export const teams: Team[] = [
     owners: ['Priya Raman'],
     news: [{ title: 'New guidance for writing error messages', when: '19 Dec', page: 'writing' }],
   },
+  siteTeam,
 ];
 
 const p = (
@@ -375,4 +378,5 @@ Record it in [[Incident response]] and add the missing check to the [[Release ch
   p('pay-review', 'finance', 'Pay review', 'team', 'Leila Haddad', '17 Dec', `Working notes for the finance team. See [[Budgets]].`),
   p('hiring-notes', 'people', 'Interview notes', 'private', 'Amara Osei', '16 Dec', `Notes for my own use. See [[Hiring]].`),
   p('tooling-budget', 'finance', 'Engineering tooling budget', 'private', 'Leila Haddad', '15 Dec', `Shared with Noor for comment. It feeds into [[Budgets]].`, { shares: ['Noor Ellis'] }),
+  ...website,
 ];

@@ -169,7 +169,7 @@ export function VisualEditor({ body, onChange, preview, titles }: { body: string
           keymap(baseKeymap), history(), room, prompts,
         ],
       }),
-      attributes: { class: 'doc', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Page text', spellcheck: 'true' },
+      attributes: { class: 'doc', role: 'textbox', 'aria-multiline': 'true', tabindex: '0', 'aria-label': 'Page text', spellcheck: 'true' },
       nodeViews: Object.fromEntries(['chart', 'details', 'diagram', 'embed', 'raw'].map((name) => [name, part])),
       dispatchTransaction(tr) {
         const { state, transactions } = v.state.applyTransaction(tr);

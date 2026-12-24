@@ -75,7 +75,7 @@ function Blocks({ blocks, over, link, embed, prefix }: { blocks: Block[]; over: 
   );
   return blocks.map((b) => {
     const key = `b${b.from}`;
-    if (over.has(b) && 'rows' in b) return <div key={key}><p className="hint">This table is too large to show as a table.</p><pre tabIndex={0}><code>{b.rows.map((r) => r.join(' | ').trim()).filter(Boolean).join('\n')}</code></pre></div>;
+    if (over.has(b) && 'rows' in b) return <div key={key}>{b.type === 'chart' && b.heading && <p><strong>{b.heading}</strong></p>}<p className="hint">This table is too large to show as a table.</p><pre tabIndex={0}><code>{b.rows.map((r) => r.join(' | ').trim()).filter(Boolean).join('\n')}</code></pre></div>;
     switch (b.type) {
       case 'code': return <pre key={key} tabIndex={0}><code>{b.text}</code></pre>;
       case 'diagram': return <Diagram key={key} source={b.text} title={b.title} />;

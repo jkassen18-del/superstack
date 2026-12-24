@@ -1,17 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { go } from './address';
 import { sampleApis } from './api-sample';
 import { templates, type Template } from './blocks';
 import { parseSpec, type Api } from './openapi';
 import { me, pages as samplePages, teams as sampleTeams, type Page, type Role, type Team, type Visibility } from './sample';
 
-/** Hash routes keep the preview on one static file. Real paths (`/d/<team>`) come with OFF-146. */
-export type Route = { view: 'home' | 'graph' | 'drafts' | 'missing' } | { view: 'site' | 'page' | 'edit' | 'team-apis' | 'reference' | 'operation'; id: string };
-
-export function parseRoute(hash: string): Route {
-  const found = /^#(d|p|e|a|apis|api)-([a-z0-9-]+)$/.exec(hash);
-  if (found) return { view: ({ d: 'site', p: 'page', e: 'edit', a: 'operation', apis: 'team-apis', api: 'reference' } as const)[found[1] as 'd' | 'p' | 'e' | 'a' | 'apis' | 'api'], id: found[2] };
-  return { view: (['graph', 'drafts'] as const).find((view) => hash === `#${view}`) ?? (/^#(?!home$|h-)./.test(hash) ? 'missing' : 'home') };
-}
 /** Puts focus somewhere useful when the control that had it has gone. */
 export const focusSoon = (selector: string, always = false) => requestAnimationFrame(() => {
   if (!always && document.activeElement && document.activeElement !== document.body) return;
@@ -20,7 +13,6 @@ export const focusSoon = (selector: string, always = false) => requestAnimationF
   el?.focus({ preventScroll: !always });
 });
 export const HEADING = '#title, #main h1';
-export const go = (hash: string) => { window.location.hash = hash; };
 
 export const levels: Record<Visibility, { label: string; about: string }> = {
   public: { label: 'Public', about: 'Anyone on the internet' },
@@ -79,11 +71,11 @@ function useStore() {
   const create = useCallback((team: string, template: Template = templates[0]) => {
     const id = `new-${Date.now().toString(36)}`;
     setPages((all) => [...all, { id, team, title: template.title.trim() || 'Untitled', visibility: 'private', author: me, updated: 'Just now', body: template.body, draftFrom: 'you' }]);
-    go(`#e-${id}`);
+    go(`/e/${id}`);
   }, []);
   const discard = useCallback((page: Page) => {
     setPages((all) => all.filter((x) => x.id !== page.id));
-    notify('Draft discarded', () => { setPages((all) => [...all, page]); notify('Draft restored'); go(`#p-${page.id}`); });
+    notify('Draft discarded', () => { setPages((all) => [...all, page]); notify('Draft restored'); go(`/p/${page.id}`); });
   }, [notify]);
 
   const addApi = useCallback((source: string, team: Team, visibility: Visibility) => {
@@ -95,8 +87,8 @@ function useStore() {
     setApis((all) => all.map((api) => (api.id === id ? { ...api, ...change } : api))), []);
   const removeApi = useCallback((api: TeamApi) => {
     setApis((all) => all.filter((x) => x.id !== api.id));
-    go(`#apis-${api.team}`);
-    notify(`${api.title} removed`, () => { setApis((all) => [...all, api]); notify('API restored'); go(`#api-${api.id}`); });
+    go(`/apis/${api.team}`);
+    notify(`${api.title} removed`, () => { setApis((all) => [...all, api]); notify('API restored'); go(`/reference/${api.id}`); });
   }, [notify]);
 
   return useMemo(() => {

@@ -7,8 +7,11 @@ import { CORNER } from '../src/web/GraphView';
 import { headings, Markdown, safeHref } from '../src/web/markdown';
 import { pages, teams, type Page, type Role, type Visibility } from '../src/web/sample';
 import { Endpoint } from '../src/web/ApiView';
+import { website } from '../src/web/website';
 import { sampleSpec } from '../src/web/api-sample';
-import { canEdit, canRead, newApi, parseRoute, startApis, StoreProvider } from '../src/web/state';
+import { canEdit, canRead, newApi, startApis, StoreProvider } from '../src/web/state';
+import { at, parseRoute } from '../src/web/address';
+import { files } from '../src/web/files';
 import { MainButton } from '../src/web/MainButton';
 import { SiteView } from '../src/web/views';
 
@@ -156,25 +159,43 @@ describe('team APIs', () => {
   it('shows an endpoint of a hidden API exactly like one that does not exist', () => {
     const at = (value: string) => inApp(<Endpoint value={value} home="finance" />).replace(value, '');
     expect(at('GET /runs')).toBe(at('GET /nowhere'));
-    expect(at('GET /claims')).toContain('#a-expenses-');
+    expect(at('GET /claims')).toContain('/a/expenses-');
   });
 
   it('finds an endpoint of another team that the reader can open', () => {
-    expect(inApp(<Endpoint value="GET /health" home="finance" />)).toContain('#a-superstack-');
+    expect(inApp(<Endpoint value="GET /health" home="finance" />)).toContain('/a/superstack-');
   });
 });
 
 describe('addresses', () => {
   it('opens team API sections and single APIs', () => {
-    expect(parseRoute('#apis-finance')).toEqual({ view: 'team-apis', id: 'finance' });
-    expect(parseRoute('#api-expenses')).toEqual({ view: 'reference', id: 'expenses' });
-    expect(parseRoute('#api').view).toBe('missing');
+    expect(parseRoute('/apis/finance')).toEqual({ view: 'team-apis', id: 'finance' });
+    expect(parseRoute('/reference/expenses')).toEqual({ view: 'reference', id: 'expenses' });
+    expect(parseRoute('/reference').view).toBe('missing');
   });
 
   it('sends unknown addresses to the not found page', () => {
-    expect(parseRoute('#zzz').view).toBe('missing');
-    expect(parseRoute('').view).toBe('home');
-    expect(parseRoute('#p-on-call')).toEqual({ view: 'page', id: 'on-call' });
+    expect(parseRoute('/zzz').view).toBe('missing');
+    expect(parseRoute('/').view).toBe('welcome');
+    expect(parseRoute('/p/on-call')).toEqual({ view: 'page', id: 'on-call' });
+  });
+});
+
+describe('addresses', () => {
+  it('gives website pages short addresses that lead back to them', () => {
+    for (const { id } of website) { expect(at(`/p/${id}`)).toBe(`/${id}`); expect(parseRoute(`/${id}/`)).toEqual({ view: 'page', id }); }
+    expect(at('/p/on-call')).toBe('/p/on-call');
+  });
+
+  it('writes a file for each place that can be opened, and none for hidden pages', () => {
+    const all = files(), paths = all.map((f) => f.path);
+    expect(new Set(paths).size).toBe(paths.length);
+    for (const path of paths) expect(parseRoute(path).view, path).not.toBe('missing');
+    for (const path of ['/', '/home', '/write', '/e/write', '/d/engineering', '/p/on-call', '/apis/engineering']) expect(paths).toContain(path);
+    for (const path of ['/p/pay-review', '/e/pay-review', '/reference/payroll', '/e/expenses']) expect(paths).not.toContain(path);
+    // Only the website is offered to search engines, not the invented organisation.
+    expect(all.filter((f) => f.index).map((f) => f.path).sort()).toEqual(['/', ...website.map((x) => `/${x.id}`)].sort());
+    for (const f of all.filter((x) => x.index)) expect(f.about.length, f.path).toBeGreaterThan(30);
   });
 });
 

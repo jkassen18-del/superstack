@@ -62,7 +62,7 @@ describe('pasting', () => {
     let deep = 0;
     for (let at = content.firstChild; at && !at.isLeaf; at = at.firstChild) deep++;
     expect([deep, openStart]).toEqual([7, 7]);
-    expect(content.textBetween(0, content.size)).toBe('hello');
+    expect(content.textBetween(0, content.size)).toBe(`${'s'.repeat(2994)}hello`);
   });
 
   it('keeps every word when copied as plain text', () => {

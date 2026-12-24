@@ -199,6 +199,20 @@ describe('editing commands', () => {
     expect(write(code.apply(insert(code, status)).doc)).toBe('```js\nlet a\n```\n\n{status:In progress|blue}\n\nEnd');
   });
 
+  it('adds a label for any selection without failing or losing words', () => {
+    const doc = toDoc('Para\n\n```\ncode\n```\n\n- one\n- two\n\n| a | b |\n|---|---|\n| c | d |\n\n@[video](V)\n\n> [!NOTE] note\n\nEnd'), spots: number[] = [];
+    doc.descendants((n, p) => { if (n.isTextblock) spots.push(p + 1, p + 1 + n.content.size); });
+    for (const name of ['Status', 'Page link', 'Bold']) {
+      const block = blocks.find((b) => b.name === name)!;
+      expect(block, name).toBeDefined();
+      for (const a of spots) for (const b of spots.filter((x) => x >= a)) {
+        const s = EditorState.create({ doc, selection: TextSelection.create(doc, a, b) }), next = s.apply(insert(s, block)).doc;
+        next.check();
+        if (!doc.resolve(a).sameParent(doc.resolve(b))) for (const word of ['Para', 'code', 'one', 'two', 'note', 'End']) expect(next.textContent, `${name} ${a} ${b}`).toContain(word);
+      }
+    }
+  });
+
   it('puts the cursor after a new video, so typing does not replace it', () => {
     const s = at('Text', ''), next = s.apply(insert(s, blocks.find((b) => b.name === 'Video')!));
     expect(write(next.apply(next.tr.insertText('hello')).doc)).toMatch(/@\[video\]\(.+\)\n\nhello$/);

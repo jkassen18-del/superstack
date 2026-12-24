@@ -1,9 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { go } from './address';
 import { Icon, type IconName } from './icons';
 import { templates } from './blocks';
 import { linkTitles } from './graph';
 import { colors, me, type Page, type Team, type Visibility } from './sample';
-import { canPublish, focusSoon, go, HEADING, levels, useApp, writes } from './state';
+import { canPublish, focusSoon, HEADING, levels, useApp, writes } from './state';
 import { MainButton } from './MainButton';
 
 export function Dialog({ title, onClose, children, className = '', bare }: { title: string; onClose: () => void; children: ReactNode; className?: string; /** Hides the title bar. The content must offer a way to close. */ bare?: boolean }) {
@@ -142,12 +143,12 @@ export function Palette({ initial, onClose, onTheme }: { initial: string; onClos
     const mine = teams.find((t) => writes(t.role))!;
     const actions: Item[] = [
       { key: 'a-new', label: 'Create a page', detail: mine.name, icon: 'plus', run: () => setCreating(mine.id) },
-      { key: 'a-home', label: 'Go to home', detail: 'All sites', icon: 'home', run: jump('#home') },
-      { key: 'a-graph', label: 'Open the graph', detail: 'Every page and link', icon: 'graph', run: jump('#graph') },
-      { key: 'a-drafts', label: 'Review drafts', detail: `${drafts.length} waiting`, icon: 'draft', run: jump('#drafts') },
+      { key: 'a-home', label: 'Go to home', detail: 'All sites', icon: 'home', run: jump('/home') },
+      { key: 'a-graph', label: 'Open the graph', detail: 'Every page and link', icon: 'graph', run: jump('/graph') },
+      { key: 'a-drafts', label: 'Review drafts', detail: `${drafts.length} waiting`, icon: 'draft', run: jump('/drafts') },
       { key: 'a-theme', label: 'Switch between light and dark', detail: 'Appearance', icon: 'theme', run: onTheme },
     ];
-    const sites: Item[] = teams.map((t) => ({ key: `d-${t.id}`, label: t.name, detail: 'Team site', icon: 'team', color: t.color, run: jump(`#d-${t.id}`) }));
+    const sites: Item[] = teams.map((t) => ({ key: `d-${t.id}`, label: t.name, detail: 'Team site', icon: 'team', color: t.color, run: jump(`/d/${t.id}`) }));
     const docs = published.map((page) => {
       const text = page.body.replace(/\{status:([^|}]*)[^}]*\}/g, '$1').replace(/^:::(details)?/gm, '').replace(/\[\[([^\]|]+\|)?([^\]]+)\]\]/g, '$2').replace(/^#+ |[*`>|]|@?\[[^\]]*\]/gm, '').replace(/\s+/g, ' ');
       const hit = q ? text.toLowerCase().indexOf(q) : -1;
@@ -155,14 +156,14 @@ export function Palette({ initial, onClose, onTheme }: { initial: string; onClos
       const labelled = page.labels?.find((l) => `label:${l}`.includes(q));
       const detail = !inTitle && labelled ? `Label: ${labelled}` : !inTitle && hit >= 0 ? `${hit > 24 ? '…' : ''}${text.slice(Math.max(0, hit - 24), hit + 48)}…` : team(page.team).name;
       return { rank: page.title.toLowerCase().startsWith(q) ? 0 : inTitle || labelled ? 1 : hit >= 0 ? 2 : 9, links: linkTitles(page.body).length,
-        item: { key: page.id, label: page.title, detail, icon: page.visibility, color: team(page.team).color, run: jump(`#p-${page.id}`) } as Item };
+        item: { key: page.id, label: page.title, detail, icon: page.visibility, color: team(page.team).color, run: jump(`/p/${page.id}`) } as Item };
     });
     if (!q) return [...actions, ...sites];
     const calls: Item[] = apis.flatMap((api) => {
       const { name, color } = team(api.team);
       return [
-        { key: `api-${api.id}`, label: api.title, detail: `API, ${name}`, icon: 'api', color, run: jump(`#api-${api.id}`) } as Item,
-        ...api.operations.map((op): Item => ({ key: op.id, label: `${op.method} ${op.path}`, detail: `${op.summary}, ${name}`, icon: 'api', color, run: jump(`#a-${op.id}`) })),
+        { key: `api-${api.id}`, label: api.title, detail: `API, ${name}`, icon: 'api', color, run: jump(`/reference/${api.id}`) } as Item,
+        ...api.operations.map((op): Item => ({ key: op.id, label: `${op.method} ${op.path}`, detail: `${op.summary}, ${name}`, icon: 'api', color, run: jump(`/a/${op.id}`) })),
       ];
     });
     const match = (i: Item) => i.label.toLowerCase().includes(q);
