@@ -2,7 +2,7 @@
 
 - Project: Super Stack
 - Approved Notion contract: https://app.notion.com/p/44063b19bdaf81f1b5c6fb8f984af79c
-- Contract revision: v0.1, approved by Jay on 24 December 2026.
+- Contract revision: v0.2, approved by Jay on 24 December 2026.
 - Linear project: https://linear.app/off-the-ground-running/project/super-stack-7e3db16da38a
 - Repository: https://github.com/jkassen18-del/superstack
 
@@ -11,7 +11,23 @@
 A self-hosted documentation and knowledge platform: a main hub and one site per
 team (`/d/<team>`), Markdown pages with versions, wiki links and videos, page
 visibility and roles, sign-in with MFA and later SSO, permission-aware search
-and graph, PDF/DOCX/XLSX export, and a remote MCP server whose writes are drafts.
+and graph, PDF/DOCX/XLSX export, a remote MCP server whose writes are drafts, an
+API reference with OpenAPI import and a request console, and page comments,
+labels, watching and templates.
+
+## Access
+
+Access follows the department (team). Decision 0003 holds the full rules.
+
+- A team's pages are for that team unless someone opens them wider.
+- People outside the team see only its public and company pages, and pages shared
+  with them by name.
+- Private pages are for their author and the people the author shares them with.
+  Team owners and admins cannot read them.
+- Only signed-in people who can read a page may comment on it. Public visitors
+  never see comments.
+- The API console sends requests from the user's browser only, never through our
+  server.
 
 This is the public version. Internal deployments are built from it elsewhere.
 
