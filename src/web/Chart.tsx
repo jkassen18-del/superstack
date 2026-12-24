@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
-import { readChart, show, ticks, toNumber, type ChartData } from './chart';
+import { kinds, readChart, show, showAll, ticks, toNumber, type ChartData } from './chart';
 
-const HEIGHT = 300;
+const HEIGHT = 300, TIP = 210;
 /** One series takes the team colour. Several take a fixed order that stays apart for colour-blind readers. */
 const tint = (i: number, of: number) => (of === 1 ? 'var(--accent)' : `var(--c${i + 1})`);
 const wide = (text: string) => text.length * 6.7;
@@ -36,22 +36,25 @@ function drawAxes(data: ChartData, width: number, active: number | undefined): D
   const all = stacked ? totals : series.flatMap((s) => s.values.filter((v) => v !== null));
   const steps = ticks(all, bars || kind === 'area');
   const low = steps[0], high = steps.at(-1)!;
-  const short = Math.max(Math.abs(low), Math.abs(high)) >= 10_000;
-  const names = steps.map((v) => show(v, unit, short));
+  const names = showAll(steps, unit);
   const left = Math.max(...names.map(wide)) + 10;
-  /** Names that do not fit under their bars read better beside them. */
-  const sideways = bars && Math.max(...labels.map(wide)) + 8 > (width - left) / n;
+  /** Names that do not fit under their bars read better beside them, and so do bars that would be too thin to see. */
+  const sideways = bars && (Math.max(...labels.map(wide)) + 8 > (width - left) / n || ((width - left) / n - 10) / (stacked ? 1 : many) < 6);
 
   if (bars) {
     const gutter = sideways ? Math.min(Math.max(...labels.map(wide)) + 14, width * 0.4) : left;
     const deep = stacked ? 1 : many;
-    const band = sideways ? Math.max(deep * 14 + 14, 30) : (width - gutter) / n;
+    const band = sideways ? Math.max(deep * (deep > 3 ? 9 : 14) + 14, 30) : (width - gutter) / n;
     const height = sideways ? band * n + 28 : HEIGHT;
-    const end = sideways ? width - 44 : 16, foot = sideways ? gutter : height - 28;
+    const labelled = many === 1 && n <= 12;
+    const values = labelled ? showAll(series[0].values.map((v) => v ?? 0), unit) : [];
+    /** Room for the numbers beside bars that run below zero, so they do not cover the names. */
+    const under = values.filter((_, i) => (series[0].values[i] ?? 0) < 0);
+    const spare = !under.length ? 0 : sideways ? Math.max(...under.map(wide)) + 10 : 18;
+    const end = sideways ? width - Math.max(44, ...values.map((v) => wide(v) + 10)) : 16, foot = sideways ? gutter + spare : height - 28 - spare;
     const scale = (v: number) => foot + ((v - low) / (high - low)) * (end - foot);
     const thick = Math.min(24, (band - 10) / deep);
     const start = (i: number) => (sideways ? 0 : gutter) + band * i + (band - thick * deep) / 2;
-    const labelled = many === 1 && n <= 12;
     const zero = scale(Math.max(low, Math.min(0, high)));
     return {
       height, count: n,
@@ -78,7 +81,7 @@ function drawAxes(data: ChartData, width: number, active: number | undefined): D
                 return <path key={k} className="c-bar" style={{ fill: tint(k, many) }} d={bar(start(i) + (stacked ? 0 : k * thick) + 1, a + gap, b, thick - 2, sideways, !stacked || top)} />;
               })}
               {labelled && series[0].values[i] !== null && (() => {
-                const v = series[0].values[i]!, to = scale(v), text = show(v, unit, short);
+                const v = series[0].values[i]!, to = scale(v), text = values[i];
                 if (!sideways && wide(text) > band - 2) return null;
                 return sideways ? <text className="c-value" x={v < 0 ? to - 6 : to + 6} y={band * (i + 0.5) + 4} textAnchor={v < 0 ? 'end' : 'start'}>{text}</text> : <text className="c-value" x={gutter + band * (i + 0.5)} y={v < 0 ? to + 14 : to - 6} textAnchor="middle">{text}</text>;
               })()}
@@ -93,6 +96,7 @@ function drawAxes(data: ChartData, width: number, active: number | undefined): D
   const y = (v: number) => foot + ((v - low) / (high - low)) * (12 - foot);
   const xs = scatter ? labels.map((l) => toNumber(l)!.value!) : labels.map((_, i) => i);
   const across = scatter ? ticks(xs, false, width < 460 ? 3 : 6) : [0, Math.max(1, n - 1)];
+  const places = scatter ? showAll(across, data.across) : [];
   const x = (v: number) => left + 6 + ((v - across[0]) / (across.at(-1)! - across[0])) * (right - left - 6);
   const every = Math.max(1, Math.ceil((n * (Math.max(...labels.map(wide)) + 14)) / (right - left)));
   /** Splits a line where a number is missing, so a gap looks like a gap. */
@@ -105,7 +109,7 @@ function drawAxes(data: ChartData, width: number, active: number | undefined): D
     marks: <>
       {steps.map((v, i) => <g key={v}><line x1={left} x2={right} y1={y(v)} y2={y(v)} /><text x={left - 8} y={y(v) + 4} textAnchor="end">{names[i]}</text></g>)}
       {scatter
-        ? <>{across.map((v) => <text key={v} x={x(v)} y={foot + 18} textAnchor="middle">{show(v, ['', ''], Math.abs(across.at(-1)!) >= 10_000)}</text>)}<text x={(left + right) / 2} y={HEIGHT - 6} textAnchor="middle">{cut(data.axis, right - left)}</text></>
+        ? <>{across.map((v, i) => <text key={v} x={x(v)} y={foot + 18} textAnchor="middle">{places[i]}</text>)}<text x={(left + right) / 2} y={HEIGHT - 6} textAnchor="middle">{cut(data.axis, right - left)}</text></>
         : labels.map((l, i) => i % every === 0 && <text key={i} x={x(i)} y={HEIGHT - 8} textAnchor={i === 0 && n > 1 ? 'start' : i === n - 1 && n > 1 ? 'end' : 'middle'}>{l}</text>)}
       {active !== undefined && <line className="c-hair" x1={x(xs[active])} x2={x(xs[active])} y1={12} y2={foot} />}
       {series.map((s, k) => {
@@ -143,16 +147,22 @@ function drawRound(data: ChartData, width: number, active: number | undefined): 
         const [a, b] = [point(from, r), point(to, r)], [c, d] = [point(to, inner), point(from, inner)];
         return <path key={i} className={v === total ? undefined : 'c-slice'} style={{ fill: `var(--c${i + 1})`, opacity: active === undefined || active === i ? 1 : 0.45 }} d={`M${a}A${r},${r} 0 ${big} 1 ${b}L${c}${inner ? `A${inner},${inner} 0 ${big} 0 ${d}` : ''}Z`} />;
       })}
-      {inner > 0 && <text className="c-total" x={cx} y={cx + 7} textAnchor="middle">{show(total, data.unit, total >= 10_000)}</text>}
+      {inner > 0 && <text className="c-total" x={cx} y={cx + 7} textAnchor="middle">{showAll([total], data.unit)[0]}</text>}
     </>,
   };
 }
 
 export function Chart({ heading, rows, table }: { heading: string; rows: string[][]; table: ReactNode }) {
+  const data = readChart(heading, rows);
+  if (typeof data !== 'string') return <Drawn data={data} table={table} />;
+  const title = heading.trim().replace(new RegExp(`^(?:${kinds.join('|')})\\b\\s*`, 'i'), '');
+  return <div className="chart-fault">{title && <p>{title}</p>}<p><strong>This chart needs a change.</strong> {data}</p>{table}</div>;
+}
+
+/** Kept apart from the message above, so a chart that is fixed measures its space again. */
+function Drawn({ data, table }: { data: ChartData; table: ReactNode }) {
   const [box, width] = useWidth();
   const [active, setActive] = useState<number>();
-  const data = readChart(heading, rows);
-  if (typeof data === 'string') return <div className="chart-fault"><p><strong>This chart needs a change.</strong> {data}</p>{table}</div>;
   const { kind, title, axis, labels, series, unit } = data;
   const round = kind === 'pie' || kind === 'doughnut';
   const now = active !== undefined && active < labels.length ? active : undefined;
@@ -175,7 +185,8 @@ export function Chart({ heading, rows, table }: { heading: string; rows: string[
         <div className="c-plot" ref={box}>
           <div style={{ width: round ? height : undefined }} tabIndex={0} role="group" aria-label={`${title}. Use the arrow keys to read each value.`} onPointerMove={move} onPointerDown={move} onPointerLeave={() => setActive(undefined)} onBlur={() => setActive(undefined)} onKeyDown={key}>
             <svg width={round ? height : width} height={height} aria-hidden="true">{marks}</svg>
-            <div className="c-tip" role="status" data-side={spot && !round && spot.x > width / 2 ? 'left' : 'right'} hidden={!spot} style={spot && { left: spot.x, top: Math.max(0, spot.y - 20) }}>
+            <div className="c-tip" role="status" data-side={round ? 'under' : spot && spot.x > width / 2 ? 'left' : 'right'} hidden={!spot}
+              style={spot && { left: round ? Math.max(TIP / 2, Math.min(height - TIP / 2, spot.x)) : spot.x, top: Math.max(0, spot.y - 20), maxWidth: round ? TIP : Math.min(TIP, Math.max(110, width / 2 - 14)) }}>
               {now !== undefined && <><b>{kind === 'scatter' ? `${axis}: ` : ''}{labels[now]}</b>{series.map((s, i) => <span key={i} style={{ '--k': round ? `var(--c${now + 1})` : tint(i, series.length) } as CSSProperties}><strong>{shown(s.values[now])}</strong> {round ? share(s.values[now] ?? 0) : s.name}</span>)}</>}
             </div>
           </div>

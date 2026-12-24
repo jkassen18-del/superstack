@@ -6,7 +6,14 @@ Pages are written by users and AI clients. MDX executes JavaScript, so content
 would become code in readers' browsers. Use Markdown with allow-listed blocks.
 
 Charts are drawn by our own code from a table in the page. Diagrams use Mermaid,
-at a fixed version and in its strict mode, because it covers many kinds of
+at a fixed version and in its strictest mode, because it covers many kinds of
 diagram in text that other tools can also read. Its output is shown only as an
 image, never added to the page, so it cannot run script or load outside content.
-The page's Content-Security-Policy must allow `data:` images for this.
+That holds only while it stays inside an image: an export or download must clean
+the drawing first.
+
+A small diagram can take minutes to draw. Drawing therefore runs in a worker, one
+diagram at a time, and is stopped after 3 seconds of continuous work. Diagrams
+are drawn only when the reader is near them, and only the kinds in the insert
+menu are allowed. The Content-Security-Policy must allow `data:` images and
+workers from this site (`img-src 'self' data:; worker-src 'self'`).

@@ -1,8 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { blocks } from '../src/web/blocks';
-import { kinds, readChart, show, ticks, toNumber } from '../src/web/chart';
-import { draw, MAX_DIAGRAM } from '../src/web/Diagram';
+import { kinds, readChart, show, showAll, ticks, toNumber } from '../src/web/chart';
+import { drawing as draw, MAX_DIAGRAM } from '../src/web/drawing';
+import { makeDrawer, type Drawer } from '../src/web/drawer';
 import { headings, Markdown } from '../src/web/markdown';
 
 const render = (body: string) => renderToStaticMarkup(<Markdown body={body} link={(t, label, key) => <a key={key} href={`#${t}`}>{label}</a>} embed={(kind, value) => <i>{kind}: {value}</i>} />);
@@ -69,6 +70,37 @@ describe('chart blocks', () => {
     expect(render(':::chart bar T\n:::')).toContain('Add a table');
   });
 
+  it('refuses numbers it cannot place truthfully', () => {
+    expect(readChart('stacked T', table('A|B', `x|${'9'.repeat(308)}`))).toMatch(/too large/);
+    expect(readChart('line T', table('A|B', 'x|0.0000000001'))).toMatch(/too small/);
+    expect(readChart('bar T', table('A|B', 'x|1|99'))).toMatch(/more cells/);
+    expect(readChart('scatter T', table('A|B', '£5|1', '7%|2'))).toMatch(/same unit.*first column/);
+    expect(readChart('scatter T', table('A|B', 'Q1|1', 'Q2|2'))).toMatch(/must be a number/);
+    expect(readChart('pie T', table('A|B', 'x|70%', 'y|70%'))).toMatch(/add up to 140%/);
+    expect(readChart('scatter T', table('A|B', '£5|1', '£7|2'))).toMatchObject({ across: ['£', ''] });
+  });
+
+  it('never gives two axis steps the same label, or calls a small number zero', () => {
+    for (const values of [[12001, 12009], [0.0000001, 0.0000002], [1e6, 1e6 + 3], [-12001, -12009]]) {
+      const steps = ticks(values, false), names = showAll(steps, ['', '']);
+      expect(new Set(names).size, names.join()).toBe(steps.length);
+    }
+    expect(show(0.0000001, ['', ''])).toBe('0.0000001');
+    expect(showAll([10_000, 20_000], ['', ''])).toEqual(['10k', '20k']);
+  });
+
+  it('keeps numbers below the bars clear of the names', () => {
+    const html = render(':::chart bar T\n| A | B |\n|---|---|\n| May | -20 |\n| June | 30 |\n:::');
+    const y = (text: string) => Number(new RegExp(`y="([\\d.]+)"[^>]*>${text}<`).exec(html)![1]);
+    expect(y('May') - y('−20')).toBeGreaterThan(12);
+  });
+
+  it('reads very long cells quickly', () => {
+    const from = performance.now();
+    readChart('bar T', table('A|B', `${'['.repeat(40_000)}|1`));
+    expect(performance.now() - from).toBeLessThan(500);
+  });
+
   it.each(['| a |', '|---|---|', '| a | b |\n|---|---|', '| a | b |\n|---|---|\n| c |', '||', '| a | b |\n|---|---|\n| x | 0 |', '| a | b |\n|---|---|\n| x | -5 |'])('copes with %j', (rows) => {
     for (const kind of kinds) expect(render(chart(kind, rows)), kind).not.toMatch(/NaN|Infinity/);
   });
@@ -83,6 +115,22 @@ describe('chart blocks', () => {
     const body = `:::details More\n${chart('bar', ROWS)}\n## Hidden\n:::\n## Shown`;
     expect(render(body)).toMatch(/<details><summary>More<\/summary>.*<svg.*Hidden<\/h2><\/div><\/details><h2/s);
     expect(headings(body).map((h) => h.text)).toEqual(['Shown']);
+  });
+
+  it('keeps later headings and text when a closing line is missing', () => {
+    const open = `## One\n${chart('bar', ROWS, '')}\n## Two\n## Three`;
+    expect(headings(open).map((h) => h.text)).toEqual(['One', 'Two', 'Three']);
+    const inside = `:::details More\n${chart('bar', ROWS, '')}\n:::\n## After\nText`;
+    expect(render(inside)).toMatch(/<\/details><h2[^>]*>After<\/h2><p>Text<\/p>$/);
+    expect(headings(inside).map((h) => h.text)).toEqual(['After']);
+  });
+
+  it('reads deeply nested and unclosed blocks quickly', () => {
+    for (const part of [':::details a\n', ':::details a\n:::chart bar\n:::\n', ':::chart bar\n']) {
+      const from = performance.now();
+      headings(part.repeat(3000));
+      expect(performance.now() - from, part).toBeLessThan(1500);
+    }
   });
 });
 
@@ -110,8 +158,68 @@ describe('diagram blocks', () => {
   });
 
   it('refuses text that is not a diagram, then draws the next one', async () => {
-    await expect(draw('hello', false)).rejects.toThrow();
+    await expect(draw('hello', false)).rejects.toThrow(/Start with a kind/);
+    await expect(draw('venn-beta\nset A', false)).rejects.toThrow(/Start with a kind/);
+    await expect(draw('%%{init: {"theme":"dark"}}%%\nvenn-beta\nset A', false)).rejects.toThrow(/Start with a kind/);
     await expect(draw(`flowchart LR\n${'A-->B\n'.repeat(MAX_DIAGRAM)}`, false)).rejects.toThrow();
     expect(await draw('flowchart LR\nA-->B', false)).toContain('<svg');
+  });
+
+  it('keeps no outside address in a drawing', async () => {
+    const svg = await draw('flowchart LR\nA@{ img: "https://example.com/a.png", label: "x" }-->B\nclick B "https://example.com/b"', false).catch(() => '');
+    expect(svg).not.toContain('example.com');
+  });
+});
+
+describe('drawing in a worker', () => {
+  const made: (Drawer & { sent: { source: string }[]; ended: boolean })[] = [];
+  const setup = () => {
+    made.length = 0;
+    return makeDrawer(() => {
+      const one = { sent: [] as { source: string }[], ended: false, onmessage: null, onerror: null, postMessage(m: { source: string }) { one.sent.push(m); }, terminate() { one.ended = true; } };
+      made.push(one as never);
+      return one as unknown as Drawer;
+    }, 3000, 30_000);
+  };
+  const say = (data: unknown, which = made.length - 1) => (made[which].onmessage as (e: unknown) => void)({ data });
+  const live = () => new AbortController().signal;
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('stops a worker that goes quiet, explains why, and draws the next diagram in a new one', async () => {
+    const draw = setup();
+    const slow = expect(draw('slow', false, live())).rejects.toThrow(/too long/), next = draw('next', false, live());
+    say('working');
+    await vi.advanceTimersByTimeAsync(2900);
+    expect(made[0].ended).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+    await slow;
+    expect(made[0].ended).toBe(true);
+    say({ svg: '<svg/>' });
+    expect(await next).toBe('<svg/>');
+    await expect(draw('slow', false, live())).rejects.toThrow(/too long/);
+    expect(made.flatMap((m) => m.sent.map((s) => s.source))).toEqual(['slow', 'next']);
+  });
+
+  it('waits for a slow connection, but not for ever', async () => {
+    const draw = setup();
+    const result = expect(draw('a', false, live())).rejects.toThrow(/too long/);
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(made[0].ended).toBe(false);
+    await vi.advanceTimersByTimeAsync(1100);
+    await result;
+  });
+
+  it('skips drawings nobody is waiting for', async () => {
+    const draw = setup(), left = new AbortController();
+    const first = draw('first', false, live());
+    void draw('left', false, left.signal);
+    const last = draw('last', false, live());
+    left.abort();
+    say({ svg: '1' });
+    expect(await first).toBe('1');
+    say({ svg: '3' });
+    expect(await last).toBe('3');
+    expect(made[0].sent.map((s) => s.source)).toEqual(['first', 'last']);
   });
 });

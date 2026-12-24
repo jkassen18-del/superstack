@@ -1,0 +1,109 @@
+/** Reads page Markdown into blocks. The page view and the contents list both use it, so they always agree. */
+interface Place { from: number; to: number; /** False when a block that needs a closing line has none. */ closed?: boolean }
+export type Block = Place & (
+  | { type: 'heading'; level: 2 | 3; text: string }
+  | { type: 'paragraph'; text: string }
+  | { type: 'code'; info: string; text: string }
+  | { type: 'diagram'; title: string; text: string }
+  | { type: 'quote'; kind?: 'note' | 'tip' | 'warning'; text: string }
+  | { type: 'bullets' | 'numbers'; items: string[] }
+  | { type: 'checks'; items: { done: boolean; text: string }[] }
+  | { type: 'table'; rows: string[][] }
+  | { type: 'chart'; heading: string; rows: string[][] }
+  | { type: 'details'; summary: string; blocks: Block[]; /** The text itself, when blocks are nested too deeply to read. */ text?: string }
+  | { type: 'embed'; kind: 'video' | 'api'; value: string }
+);
+
+/** Expandable blocks can hold others, up to this depth. */
+export const MAX_DEPTH = 6;
+const PANEL = /^\[!(NOTE|TIP|WARNING)\]\s*/;
+const OPENS = /^:::(details|chart)\b/;
+const RULE = /^\|(?:\s*:?-+:?\s*\|)+\s*$/;
+const ends = (line: string) => line.trim() === ':::';
+
+/** Splits a table row. A pipe inside code or after a backslash is part of the cell. */
+const cells = (row: string) => row.replace(/\\\||`[^`]*`/g, (m) => m.replace(/\\?\|/g, '\0')).trim().replace(/^\||\|$/g, '').split('|').map((c) => c.replaceAll('\0', '|').trim());
+/** Only the second row can be the line under the headings. A table cannot start with that line. */
+const grid = (rows: string[]) => (rows.length && !RULE.test(rows[0]) ? rows.filter((l, n) => n !== 1 || !RULE.test(l)).map(cells) : []);
+
+export const parse = (body: string): Block[] => read(body.split('\n'), 0, 0, { left: 20 }).blocks;
+
+/** Reads blocks from line `i` to the end, or to the `:::` that closes an expandable block. `repairs` limits repeated reading. */
+function read(lines: string[], i: number, depth: number, repairs: { left: number }): { blocks: Block[]; next: number; closed: boolean } {
+  const blocks: Block[] = [];
+  const take = (test: (line: string) => boolean) => {
+    const found: string[] = [];
+    while (i < lines.length && test(lines[i])) found.push(lines[i++]);
+    return found;
+  };
+  while (i < lines.length) {
+    const line = lines[i], from = i;
+    const add = (block: Block extends infer B ? B extends Block ? Omit<B, 'from' | 'to'> : never : never) => blocks.push({ ...block, from, to: i } as Block);
+    if (!line.trim()) { i++; continue; }
+    if (depth && ends(line)) return { blocks, next: i + 1, closed: true };
+    if (line.startsWith('```')) {
+      i++;
+      const text = take((l) => !l.startsWith('```')).join('\n'), closed = i < lines.length;
+      if (closed) i++;
+      const diagram = /^```mermaid(?:\s+(.*))?$/.exec(line.trimEnd());
+      add(diagram ? { type: 'diagram', title: (diagram[1] ?? '').trim(), text, closed } : { type: 'code', info: line.slice(3).trim(), text, closed });
+    } else if (/^#{2,3} /.test(line)) {
+      i++;
+      add({ type: 'heading', level: line.startsWith('###') ? 3 : 2, text: line.replace(/^#+ /, '').trim() });
+    } else if (line.startsWith('>')) {
+      const text = take((l) => l.startsWith('>')).map((l) => l.replace(/^> ?/, '')).join(' ');
+      add({ type: 'quote', kind: PANEL.exec(text)?.[1].toLowerCase() as 'note' | undefined, text: text.replace(PANEL, '') });
+    } else if (line.startsWith('|')) {
+      const found = take((l) => l.startsWith('|')), rows = grid(found);
+      add(rows.length ? { type: 'table', rows } : { type: 'paragraph', text: found.join(' ') });
+    } else if (/^- \[[ x]\] /.test(line)) {
+      add({ type: 'checks', items: take((l) => /^- \[[ x]\] /.test(l)).map((l) => ({ done: l[3] === 'x', text: l.slice(6) })) });
+    } else if (line.startsWith('- ')) {
+      add({ type: 'bullets', items: take((l) => l.startsWith('- ')).map((l) => l.slice(2)) });
+    } else if (/^\d+\. /.test(line)) {
+      add({ type: 'numbers', items: take((l) => /^\d+\. /.test(l)).map((l) => l.replace(/^\d+\. /, '')) });
+    } else if (/^:::chart\b/.test(line)) {
+      i++;
+      take((l) => !l.trim());
+      const rows = grid(take((l) => l.startsWith('|'))), after = i;
+      take((l) => !l.trim());
+      // Without a closing line the chart ends with its table, so the rest of the page is kept.
+      const closed = i < lines.length && ends(lines[i]);
+      i = closed ? i + 1 : after;
+      add({ type: 'chart', heading: line.slice(8), rows, closed });
+    } else if (/^:::details\b/.test(line)) {
+      const summary = line.slice(10).trim() || 'More detail';
+      if (depth >= MAX_DEPTH) {
+        i++;
+        const start = i;
+        for (let open = 1; i < lines.length; i++) {
+          if (OPENS.test(lines[i])) open++;
+          else if (ends(lines[i]) && !--open) break;
+        }
+        const text = lines.slice(start, i).join(' '), closed = i < lines.length;
+        if (closed) i++;
+        add({ type: 'details', summary, blocks: [], text, closed });
+        continue;
+      }
+      const inner = read(lines, i + 1, depth + 1, repairs);
+      i = inner.next;
+      if (!inner.closed && !depth && repairs.left-- > 0) {
+        // One closing line is missing. The last one inside then closes this block, so it cannot hide the rest of the page.
+        const last = inner.blocks.map((b) => (b.type === 'chart' || b.type === 'details') && !!b.closed).lastIndexOf(true);
+        if (last >= 0) {
+          i = inner.blocks[last].to;
+          inner.blocks.length = last + 1;
+        }
+      }
+      add({ type: 'details', summary, blocks: inner.blocks, closed: inner.closed });
+    } else if (/^@\[(video|api)\]\(.+\)$/.test(line)) {
+      i++;
+      const kind = line.startsWith('@[api]') ? 'api' : 'video';
+      add({ type: 'embed', kind, value: line.slice(kind.length + 4, -1) });
+    } else {
+      i++;
+      add({ type: 'paragraph', text: line });
+    }
+  }
+  return { blocks, next: i, closed: false };
+}
