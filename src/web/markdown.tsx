@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Boundary } from './Boundary';
 import { Chart } from './Chart';
 import { Diagram } from './Diagram';
+import { readInline, safeHref, wordsOf, type Piece } from './inline';
 import { parse, type Block } from './parse';
 
 /**
@@ -12,11 +13,7 @@ export type LinkRenderer = (title: string, label: string, key: string) => ReactN
 /** Draws `@[video](title)` and `@[api](GET /path)`. */
 export type EmbedRenderer = (kind: 'video' | 'api', value: string) => ReactNode;
 
-const STATUS = /^\{status:([^|}]+)(?:\|(grey|blue|green|amber|red))?\}$/;
-
-const INLINE = /(\{status:[^}]+\}|\[\[[^\]]+\]\]|\[[^\]]+\]\([^)\s]+\)|\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
-
-export const safeHref = (href: string) => (/^(https:\/\/|mailto:|#)/i.test(href) ? href : undefined);
+export { safeHref };
 const slug = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'section';
 /** Gives repeated headings different IDs, in page order. */
 function idMaker(prefix = '') {
@@ -30,29 +27,33 @@ function idMaker(prefix = '') {
 /** Main headings for the contents list. */
 export function headings(body: string): { text: string; id: string }[] {
   const id = idMaker();
-  return parse(body).flatMap((b) => (b.type === 'heading' && b.level === 2 ? [{ text: b.text, id: id(b.text) }] : []));
+  return parse(body).flatMap((b) => (b.type === 'heading' && b.level === 2 ? [{ text: wordsOf(b.text), id: id(b.text) }] : []));
 }
 
-function inline(text: string, link: LinkRenderer): ReactNode[] {
-  return text.split(INLINE).map((part, i) => {
-    const key = `${i}`;
-    if (part.startsWith('[[') && part.endsWith(']]')) {
-      const [title, label] = part.slice(2, -2).split('|');
-      return link(title.trim(), (label ?? title).trim(), key);
-    }
-    const status = STATUS.exec(part);
-    if (status) return <span key={key} className="status" data-color={status[2] ?? 'grey'}>{status[1].trim()}</span>;
-    const url = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(part);
-    if (url) {
-      const href = safeHref(url[2]);
-      return href ? <a key={key} href={href} rel="noreferrer noopener">{url[1]}</a> : url[1];
-    }
-    if (/^\*\*.+\*\*$/.test(part)) return <strong key={key}>{part.slice(2, -2)}</strong>;
-    if (/^`.+`$/.test(part)) return <code key={key}>{part.slice(1, -1)}</code>;
-    if (/^\*.+\*$/.test(part)) return <em key={key}>{part.slice(1, -1)}</em>;
-    return part;
+/** Puts neighbours that share a mark into one element: a link outside, then bold, then italic. */
+function group(pieces: Piece[], marks: readonly ('href' | 'strong' | 'em')[], link: LinkRenderer, at: string): ReactNode[] {
+  const [mark, ...rest] = marks;
+  if (!mark) return pieces.map((p, i) => {
+    const key = `${at}${i}`;
+    if ('text' in p) return p.type === 'code' ? <code key={key}>{p.text}</code> : p.text;
+    if (p.type === 'page') return link(p.title, p.label, key);
+    return <span key={key} className="status" data-color={p.colour}>{p.label}</span>;
   });
+  const out: ReactNode[] = [];
+  for (let i = 0; i < pieces.length;) {
+    let end = i + 1;
+    while (end < pieces.length && pieces[end][mark] === pieces[i][mark]) end++;
+    const key = `${at}${i}`, value = pieces[i][mark], inside = group(pieces.slice(i, end), rest, link, `${key}-`);
+    const href = mark === 'href' && value ? safeHref(value as string) : undefined;
+    if (href) out.push(<a key={key} href={href} rel="noreferrer noopener">{inside}</a>);
+    else if (mark === 'strong' && value) out.push(<strong key={key}>{inside}</strong>);
+    else if (mark === 'em' && value) out.push(<em key={key}>{inside}</em>);
+    else out.push(...inside);
+    i = end;
+  }
+  return out;
 }
+const inline = (text: string, link: LinkRenderer) => group(readInline(text), ['href', 'strong', 'em'], link, '');
 
 type Shared = { link: LinkRenderer; embed: EmbedRenderer; prefix?: string };
 

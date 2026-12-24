@@ -175,6 +175,8 @@ listed under residual risks.
 | T24 | E1 | T, D | An imported DOCX or XLSX carries script or expands until the browser fails | 3x2 | Medium | Import in the browser with size limits; output passes the same Markdown rules on the server | Hostile and oversized file tests | OFF-149 | Low |
 | T25 | F2 | T | Two people save at once and one overwrites the other | 3x2 | Medium | Version check on save; the refused text is kept for the user | Concurrent save test | OFF-147 | Low |
 | T43 | TB4 | D | A page holds content that freezes the browser of everyone who opens it, including the person trying to repair it | 3x3 | High | Diagrams drawn in a worker with a time limit, one at a time, only near the visible area and only for listed kinds; size limits on charts, diagrams and nesting; `worker-src 'self'`; page size limit on the server | Slow diagram is stopped while the page still responds; drawings are cancelled on leaving; size limit test on the API | OFF-158, OFF-147 | Low |
+| T44 | TB4 | E, T | Content pasted into the visual editor carries script, unsafe links, tracking images or forged editor data | 3x4 | Critical | Paste is read in a document that runs nothing, then rebuilt from the fixed set of blocks; link schemes, colours and kinds checked again when read; the server checks the saved Markdown (T17) | Hostile paste and forged clipboard tests; injection tests on the saved page | OFF-161, OFF-147 | Low |
+| T45 | TB4 | T | Switching between visual and Markdown silently loses or changes text | 3x3 | High | Untouched blocks are written back exactly; written text is read again and compared; unknown Markdown is kept as text | Round trip of all sample content and random pages | OFF-161 | Low |
 
 ### Storage, operations and release
 

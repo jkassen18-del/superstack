@@ -1,14 +1,14 @@
 /** Blocks an author can insert, from the toolbar or by typing `/` on a new line. */
 /** `more` blocks are left off the toolbar and found by typing, such as `/pie`. */
-export interface Block { name: string; about: string; before: string; sample: string; after?: string; more?: boolean }
+export interface Block { name: string; about: string; before: string; sample: string; after?: string; more?: boolean; /** Goes inside a line of text. */ inline?: boolean }
 const MONTHS = '\n| Month | New | Solved |\n|---|---|---|\n| January | 42 | 38 |\n| February | 51 | 49 |\n| March | 47 | 52 |\n:::';
 const SHARES = '\n| Work | Share |\n|---|---|\n| Building | 55% |\n| Support | 30% |\n| Planning | 15% |\n:::';
 export const blocks: Block[] = [
   { name: 'Heading', about: 'Start a section', before: '## ', sample: 'Heading' },
-  { name: 'Bold', about: 'Strong text', before: '**', sample: 'bold', after: '**' },
-  { name: 'Page link', about: 'Link by page title', before: '[[', sample: 'On-call', after: ']]' },
+  { name: 'Bold', about: 'Strong text', before: '**', sample: 'bold', after: '**', inline: true },
+  { name: 'Page link', about: 'Link by page title', before: '[[', sample: 'On-call', after: ']]', inline: true },
   { name: 'Checklist', about: 'Things to tick off', before: '- [ ] ', sample: 'Task' },
-  { name: 'Status', about: 'A coloured label', before: '{status:', sample: 'In progress', after: '|blue}' },
+  { name: 'Status', about: 'A coloured label', before: '{status:', sample: 'In progress', after: '|blue}', inline: true },
   { name: 'Note', about: 'Worth knowing', before: '> [!NOTE] ', sample: 'Worth knowing' },
   { name: 'Tip', about: 'A better way', before: '> [!TIP] ', sample: 'A better way' },
   { name: 'Warning', about: 'Something can go wrong', before: '> [!WARNING] ', sample: 'Check this first' },
@@ -18,6 +18,11 @@ export const blocks: Block[] = [
   { name: 'API endpoint', about: 'A live link to the API reference', before: '@[api](', sample: 'GET /pages/{id}', after: ')' },
   { name: 'Chart', about: 'Bars drawn from a table', before: ':::chart bar ', sample: 'Requests by month', after: MONTHS },
   { name: 'Diagram', about: 'Boxes and arrows from text', before: '```mermaid ', sample: 'How it works', after: '\nflowchart LR\n  A[Start] --> B{Ready?}\n  B -->|Yes| C[Go]\n  B -->|No| A\n```' },
+  { name: 'Subheading', about: 'A smaller heading', before: '### ', sample: 'Subheading', more: true },
+  { name: 'Bulleted list', about: 'Points in any order', before: '- ', sample: 'Point', more: true },
+  { name: 'Numbered list', about: 'Steps in order', before: '1. ', sample: 'Step', more: true },
+  { name: 'Quote', about: 'Words from someone else', before: '> ', sample: 'Quote', more: true },
+  { name: 'Code', about: 'Text shown exactly as typed', before: '```\n', sample: 'Code', after: '\n```', more: true },
   ...([
     ['Stacked bar chart', 'Parts of a total, over time', 'stacked', 'Requests by month', MONTHS],
     ['Line chart', 'Change over time', 'line', 'Requests by month', MONTHS],
@@ -45,6 +50,11 @@ export const blocks: Block[] = [
     ['Architecture diagram', 'Services and links', 'What runs', 'architecture-beta\n  service web(internet)[Web app]\n  service data(database)[Database]\n  web:R --> L:data'],
   ] as const).map(([name, about, sample, text]) => ({ name, about, before: '```mermaid ', sample, after: `\n${text}\n\`\`\``, more: true })),
 ];
+/** Blocks for what was typed after `/`. Names that start with it come first. */
+export function matching(query: string): Block[] {
+  const q = query.toLowerCase(), first = (b: Block) => Number(b.name.toLowerCase().startsWith(q));
+  return blocks.filter((x) => (q || !x.more) && x.name.toLowerCase().includes(q)).sort((a, b) => first(b) - first(a));
+}
 
 export interface Template { name: string; about: string; title: string; body: string }
 export const templates: Template[] = [

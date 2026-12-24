@@ -1,3 +1,5 @@
+import { wordsOf } from './inline';
+
 /** Reads a `:::chart` block: a kind, a title and a Markdown table. Drawing is in Chart.tsx. */
 export const kinds = ['bar', 'stacked', 'line', 'area', 'pie', 'doughnut', 'scatter'] as const;
 export type Kind = (typeof kinds)[number];
@@ -10,7 +12,7 @@ const MAX_ROWS = 200;
 const LARGEST = 1e15, SMALLEST = 1e-9;
 
 /** Table cells are shown as plain words in a chart, so link and emphasis marks are dropped. */
-const plain = (cell: string) => cell.replace(/\[\[(?:[^[\]|]+\|)?([^[\]]+)\]\]/g, '$1').replace(/\[([^[\]]+)\]\([^()]*\)/g, '$1').replace(/\*\*|[*`]/g, '').trim();
+const plain = (cell: string) => wordsOf(cell).trim();
 
 /** Reads `1,284`, `-3.5`, `£1 200`, `R50`, `USD 20` and `42%`. An empty cell or a dash is a gap, not a zero. */
 export function toNumber(cell: string): { value: number | null; before: string; after: string } | undefined {
