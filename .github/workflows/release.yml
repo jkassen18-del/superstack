@@ -1,0 +1,94 @@
+name: Release
+run-name: "Release #${{ github.run_number }}"
+
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  deployments: write
+
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+
+
+  test:
+    needs: build
+    uses: ./.github/workflows/test.yml
+
+
+  publish:
+    name: Publish release
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package release
+        run: bash .github/scripts/project-ci.sh package
+      - name: Choose version
+        id: version
+        run: echo "tag=v0.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" \
+              dist/release.tar.gz \
+              dist/release.tar.gz.sha256 \
+              --clobber
+          else
+            gh release create "$RELEASE_TAG" \
+              dist/release.tar.gz \
+              dist/release.tar.gz.sha256 \
+              --target "$GITHUB_SHA" \
+              --generate-notes \
+              --title "$RELEASE_TAG"
+          fi
+      - name: Release summary
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          echo "## Release $RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+          echo "Commit: \`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "[Open release](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG})" >> "$GITHUB_STEP_SUMMARY"
+
+
+  staging:
+    needs: publish
+    if: vars.DEPLOY_ENABLED == 'true'
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: staging
+      release_tag: ${{ needs.publish.outputs.tag }}
+    secrets: inherit
+
+
+  preprod:
+    needs: publish
+    if: vars.DEPLOY_ENABLED == 'true'
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: preprod
+      release_tag: ${{ needs.publish.outputs.tag }}
+    secrets: inherit
+
+
+  production:
+    needs: publish
+    if: vars.DEPLOY_ENABLED == 'true'
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: production
+      release_tag: ${{ needs.publish.outputs.tag }}
+    secrets: inherit
+

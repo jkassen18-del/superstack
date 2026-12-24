@@ -1,0 +1,59 @@
+name: PR policy
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, ready_for_review, labeled, unlabeled]
+permissions:
+  contents: read
+concurrency:
+  group: pr-policy-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  title:
+    name: PR title
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Validate Conventional Commit title
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\([a-zA-Z0-9._/-]+\))?!?: .{1,72}$'
+          if [[ ! "$TITLE" =~ $pattern ]]; then
+            echo "::error::PR title must follow Conventional Commits, e.g. feat(auth): add password reset (LIN-123)"
+            exit 1
+          fi
+
+  linked:
+    name: Verify linked issue
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Validate matching issue references and branch
+        env:
+          PREFIX: ${{ vars.ISSUE_KEY_PREFIX || 'OFF' }}
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$PREFIX" ]]; then
+            echo "::notice::Repository variable ISSUE_KEY_PREFIX is not set; linked-issue enforcement skipped."
+            exit 0
+          fi
+          [[ "$PREFIX" =~ ^[A-Z][A-Z0-9]{0,9}$ ]] || { echo "::error::ISSUE_KEY_PREFIX must be an uppercase issue key such as LIN."; exit 1; }
+          if [[ "$AUTHOR" == 'dependabot[bot]' && "$BRANCH" == dependabot/* ]]; then
+            echo 'Dependabot update; independent human triage required.'
+            exit 0
+          fi
+          if [[ ! "$TITLE" =~ \((${PREFIX}-[0-9]+)\)$ ]]; then
+            echo "::error::PR title must end with the issue key, e.g. fix(api): handle empty response (${PREFIX}-123)"; exit 1
+          fi
+          key="${BASH_REMATCH[1]}"
+          if [[ ! "$BRANCH" =~ ^(feature|fix|hotfix|chore|ci|docs|design|refactor)/${key,,}-[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
+            echo "::error::Branch must be <type>/${key,,}-short-description."; exit 1
+          fi
+          if ! grep -iEq "(^|[[:space:]])(Fixes|Closes|Resolves)[[:space:]]+$key([[:space:]]|$)" <<< "$BODY"; then
+            echo "::error::PR body must contain 'Fixes $key'."; exit 1
+          fi
+          echo "Matching issue reference: $key. Reviewer must confirm the issue exists."

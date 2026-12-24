@@ -1,0 +1,66 @@
+name: Deploy
+run-name: Deploy ${{ inputs.release_tag }} to ${{ inputs.environment }}
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+      release_tag:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag to deploy
+        required: true
+        type: string
+      environment:
+        description: Environment to deploy
+        required: true
+        type: choice
+        options:
+          - staging
+          - preprod
+          - production
+
+permissions:
+  contents: read
+  deployments: write
+
+jobs:
+  deploy:
+    name: Deploy to ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ vars.APP_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download release artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: gh release download "$RELEASE_TAG" --pattern release.tar.gz --output release.tar.gz
+      - name: Deploy release
+        env:
+          ALLOW_TEMPLATE_SMOKE_DEPLOY: ${{ vars.ALLOW_TEMPLATE_SMOKE_DEPLOY }}
+          APP_URL: ${{ vars.APP_URL }}
+          DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+          RELEASE_ARTIFACT: release.tar.gz
+        run: bash .github/scripts/project-ci.sh deploy
+      - name: Deployment summary
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+          DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          echo "## $RELEASE_TAG → $DEPLOY_ENVIRONMENT" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -n "$APP_URL" ]]; then
+            echo "[Open deployment]($APP_URL)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Set the APP_URL variable on this GitHub Environment to expose the deployed URL." >> "$GITHUB_STEP_SUMMARY"

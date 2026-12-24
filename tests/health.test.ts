@@ -1,0 +1,15 @@
+import { describe, expect, it } from 'vitest';
+import { app } from '../src/shared/app';
+
+describe('api', () => {
+  it('reports health with security headers', async () => {
+    const res = await app.request('/api/health');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ status: 'ok' });
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+  });
+
+  it('returns 404 for unknown routes', async () => {
+    expect((await app.request('/api/nope')).status).toBe(404);
+  });
+});

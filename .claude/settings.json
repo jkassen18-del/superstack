@@ -1,0 +1,13 @@
+{
+  "attribution": { "commit": "", "pr": "" },
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(./.dev.vars)",
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)"
+    ],
+    "ask": ["Bash(git commit:*)", "Bash(git push:*)", "Bash(npx wrangler pages deploy:*)"]
+  }
+}
