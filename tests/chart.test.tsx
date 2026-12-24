@@ -90,9 +90,27 @@ describe('chart blocks', () => {
   });
 
   it('keeps numbers below the bars clear of the names', () => {
-    const html = render(':::chart bar T\n| A | B |\n|---|---|\n| May | -20 |\n| June | 30 |\n:::');
-    const y = (text: string) => Number(new RegExp(`y="([\\d.]+)"[^>]*>${text}<`).exec(html)![1]);
-    expect(y('May') - y('−20')).toBeGreaterThan(12);
+    const draw = (name: string) => render(`:::chart bar T\n| A | B |\n|---|---|\n| ${name} | -20 |\n| June | 30 |\n:::`);
+    const place = (text: string) => new RegExp(`<text(?: class="c-value")? x="([\\d.]+)" y="([\\d.]+)"[^>]*>${text}<`, 'g');
+    const spot = (html: string, text: string, value: boolean) => [...html.matchAll(place(text))].filter((m) => m[0].includes('c-value') === value).map((m) => [Number(m[1]), Number(m[2])])[0];
+    const upright = draw('May');
+    expect(spot(upright, 'May', false)[1] - spot(upright, '−20', true)[1]).toBeGreaterThan(12);
+    const long = 'A long name that needs room '.repeat(3).trim(), beside = draw(long);
+    const name = spot(beside, '[^<]*…', false), value = spot(beside, '−20', true);
+    expect(value[1]).toBe(name[1]);
+    // The value ends at its x and is about 24 wide; the name ends at its own x.
+    expect(value[0] - 24).toBeGreaterThan(name[0]);
+  });
+
+  it('turns bars sideways before they become too thin to see', () => {
+    const names = 'A|B|C|D|E|F|G|H', html = render(`:::chart bar T\n| M | ${names.replaceAll('|', ' | ')} |\n|${'---|'.repeat(9)}\n${Array.from({ length: 12 }, (_, i) => `| ${i + 1}m |${' 5 |'.repeat(8)}`).join('\n')}\n:::`);
+    expect(html).toMatch(/text-anchor="end">1m</);
+  });
+
+  it('accepts shares that were rounded, and refuses ones that are wrong', () => {
+    const pie = (share: number, rows: number) => readChart('pie T', table('A|B', ...Array.from({ length: rows }, (_, i) => `${i}x|${share}%`)));
+    for (const [share, rows] of [[17, 6], [14, 7], [13, 8], [33, 3]]) expect(typeof pie(share, rows), `${rows} of ${share}`).toBe('object');
+    for (const [share, rows] of [[70, 2], [30, 2], [20, 8]]) expect(typeof pie(share, rows), `${rows} of ${share}`).toBe('string');
   });
 
   it('reads very long cells quickly', () => {
@@ -157,6 +175,19 @@ describe('diagram blocks', () => {
     expect(await draw(source, false)).not.toMatch(/<script|<iframe|<img|<foreignObject|\son\w+\s*=\s*["']|(?:href|src)="javascript:/i);
   });
 
+  it.each([
+    ['a directive', '%%{init: {"x":"%\nflowchart\n"}}%%\nvenn-beta\nset A'],
+    ['front matter', '---\ntitle: flowchart\n---\nvenn-beta\nset A'],
+    ['another diagram', 'flowchart LR\nmermaid X {\nvenn-beta\nset A\n}'],
+  ])('refuses a kind that is not in the menu, hidden in %s', async (_, source) => {
+    await expect(draw(source, false)).rejects.toThrow(/Start with a kind|its own block/);
+  });
+
+  it('ignores a layout chosen by the page', async () => {
+    const plain = (await draw('flowchart LR\nA-->B', false)).length;
+    for (const source of ['%%{init: {"layout":"swimlane"}}%%\nflowchart LR\nA-->B', '---\nconfig:\n  layout: swimlane\n---\nflowchart LR\nA-->B']) expect(Math.abs((await draw(source, false)).length - plain)).toBeLessThan(20);
+  });
+
   it('refuses text that is not a diagram, then draws the next one', async () => {
     await expect(draw('hello', false)).rejects.toThrow(/Start with a kind/);
     await expect(draw('venn-beta\nset A', false)).rejects.toThrow(/Start with a kind/);
@@ -208,6 +239,44 @@ describe('drawing in a worker', () => {
     expect(made[0].ended).toBe(false);
     await vi.advanceTimersByTimeAsync(1100);
     await result;
+  });
+
+  it('ends a drawing the reader left, without calling it slow, and starts the next', async () => {
+    const draw = setup(), left = new AbortController();
+    const gone = expect(draw('a', false, left.signal)).rejects.toThrow(/could not be drawn/), next = draw('b', false, live());
+    say('working');
+    left.abort();
+    await vi.advanceTimersByTimeAsync(400);
+    await gone;
+    expect(made[0].ended).toBe(true);
+    // A late answer from the stopped worker belongs to nobody.
+    say({ svg: 'late' }, 0);
+    say({ svg: 'b' });
+    expect(await next).toBe('b');
+    const again = draw('a', false, live());
+    say({ svg: 'a' });
+    expect(await again).toBe('a');
+  });
+
+  it('skips very many cancelled drawings', async () => {
+    const draw = setup(), left = new AbortController();
+    const first = draw('first', false, live());
+    for (let i = 0; i < 50_000; i++) void draw(`${i}`, false, left.signal);
+    const last = draw('last', false, live());
+    left.abort();
+    say({ svg: '1' });
+    say({ svg: '2' });
+    expect([await first, await last]).toEqual(['1', '2']);
+  });
+
+  it('has the worker report before it starts, so the limit covers its first diagram', async () => {
+    const posted: unknown[] = [];
+    vi.stubGlobal('postMessage', (m: unknown) => posted.push(m));
+    vi.stubGlobal('onmessage', undefined);
+    await import('../src/web/diagram.worker');
+    void (globalThis as unknown as { onmessage: (e: unknown) => unknown }).onmessage({ data: { source: 'flowchart LR\nA-->B', dark: false } });
+    expect(posted).toEqual(['working']);
+    vi.unstubAllGlobals();
   });
 
   it('skips drawings nobody is waiting for', async () => {

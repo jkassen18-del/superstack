@@ -14,6 +14,6 @@ the drawing first.
 
 A small diagram can take minutes to draw. Drawing therefore runs in a worker, one
 diagram at a time, and is stopped after 3 seconds of continuous work. Diagrams
-are drawn only when the reader is near them, and only the kinds in the insert
-menu are allowed. The Content-Security-Policy must allow `data:` images and
+are drawn only when the reader is near them. Only the kinds in the insert menu
+are allowed, which helps but does not replace the time limit. The Content-Security-Policy must allow `data:` images and
 workers from this site (`img-src 'self' data:; worker-src 'self'`).

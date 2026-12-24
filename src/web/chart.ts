@@ -64,7 +64,8 @@ export function readChart(heading: string, rows: string[][]): ChartData | string
   const [before = '', after = ''] = ([...units][0] ?? '').split('|');
   if (round && after) {
     const sum = series[0].values.reduce<number>((a, b) => a + (b ?? 0), 0);
-    if (Math.abs(sum - 100) > 1) return `These add up to ${show(sum, ['', '%'])}. A ${kind} chart needs 100%, or use a bar chart.`;
+    // Each share can be half a point out after rounding.
+    if (Math.abs(sum - 100) > Math.max(1, labels.length / 2)) return `These add up to ${show(sum, ['', '%'])}. A ${kind} chart needs 100%, or use a bar chart.`;
   }
   return { kind, title: rest.join(' ') || series.map((s) => s.name).join(', '), axis: plain(head[0]), labels, series, unit: [before, after], across };
 }

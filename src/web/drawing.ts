@@ -2,10 +2,11 @@ import mermaid from 'mermaid';
 
 export const MAX_DIAGRAM = 10_000;
 
-/** The kinds in the insert menu. Mermaid has others, and some of them take far longer to draw. */
-const KINDS = /^(?:flowchart|graph|sequenceDiagram|classDiagram|stateDiagram|erDiagram|gantt|timeline|mindmap|gitGraph|sankey|journey|quadrantChart|radar|treemap|kanban|architecture)(?![A-Za-z])/;
-/** Settings and comments can come before the kind. */
-const kindOf = (source: string) => source.replace(/^\s*---\n[\s\S]*?\n---(?=\n)/, '').replace(/%%\{[^%]*\}%%/g, '').split('\n').map((l) => l.trim()).find((l) => l && !l.startsWith('%%')) ?? '';
+/** The kinds in the insert menu, by Mermaid's own names. It has others, and some of them take far longer to draw. */
+const KINDS = ['flowchart-v2', 'sequence', 'classDiagram', 'stateDiagram', 'er', 'gantt', 'timeline', 'mindmap', 'gitGraph', 'sankey', 'journey', 'quadrantChart', 'radar', 'treemap', 'kanban', 'architecture'];
+const kindOf = (source: string) => { try { return mermaid.detectType(source); } catch { return ''; } };
+/** Mermaid can hold a diagram of any kind inside another. */
+const INSIDE = /\bmermaid\s[^\n]*\{\s*$/m;
 
 /** The neutral greys of the dark interface. */
 const night = {
@@ -23,11 +24,16 @@ let count = 0;
 /** Turns text into a drawing. It can take very long, so the page only calls it through a worker (drawer.ts). */
 export async function drawing(source: string, dark: boolean): Promise<string> {
   if (source.length > MAX_DIAGRAM) throw new Error(`Use ${MAX_DIAGRAM.toLocaleString('en-GB')} characters or fewer, or split it into smaller diagrams.`);
-  if (!KINDS.test(kindOf(source))) throw new Error('Start with a kind of diagram, such as flowchart, sequenceDiagram or gantt. The insert menu lists them all.');
   mermaid.initialize({
-    startOnLoad: false, securityLevel: 'stricter', suppressErrorRendering: true,
+    startOnLoad: false, securityLevel: 'stricter',
+    // A page cannot change these. A different layout can take far longer to draw.
+    secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges', 'layout'],
+    suppressErrorRendering: true,
     maxTextSize: MAX_DIAGRAM, maxEdges: 300, fontFamily: 'Arial, Helvetica, sans-serif', gantt: { useWidth: 680 },
     ...(dark ? { theme: 'base', themeVariables: night } : { theme: 'neutral' }),
   });
+  // Mermaid can name a kind only after it is set up.
+  if (!KINDS.includes(kindOf(source))) throw new Error('Start with a kind of diagram, such as flowchart, sequenceDiagram or gantt. The insert menu lists them all.');
+  if (INSIDE.test(source)) throw new Error('Put each diagram in its own block. One diagram cannot hold another here.');
   return (await mermaid.render(`diagram-${++count}`, source)).svg;
 }
