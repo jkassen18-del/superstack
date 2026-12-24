@@ -6,6 +6,8 @@ type Reply = 'working' | { svg: string } | { fault: string };
 export type Drawer = Pick<Worker, 'postMessage' | 'terminate' | 'onmessage' | 'onerror'>;
 interface Job { key: string; source: string; dark: boolean; signal: AbortSignal; done: (svg: string) => void; fail: (e: Error) => void }
 
+/** A drawing nobody waits for any more gets this long to finish before its worker is ended. */
+const GRACE = 300;
 const SLOW = 'This diagram takes too long to draw. Make it smaller, or split it into several.';
 
 /** `silence` is how long the worker may stay busy without a pause. `longest` includes loading the library on a slow connection. */
@@ -31,24 +33,34 @@ export function makeDrawer(start: () => Drawer, silence = 3000, longest = 30_000
   };
   const listen = () => { clearTimeout(quiet); quiet = setTimeout(() => stop(true), silence) as unknown as number; };
   const next = () => {
-    if (now) return;
-    now = waiting.shift();
-    if (!now) return;
-    if (now.signal.aborted) return finish(() => undefined);
-    if (stopped.has(now.key)) return finish((job) => job.fail(new Error(SLOW)));
+    while (!now && waiting.length) {
+      const job = waiting.shift()!;
+      if (job.signal.aborted) continue;
+      if (stopped.has(job.key)) job.fail(new Error(SLOW));
+      else run(job);
+    }
+  };
+  const run = (job: Job) => {
+    now = job;
     // The first signal can wait for the worker's own file, so only the longer limit runs until it arrives.
     limit = setTimeout(() => stop(true), longest) as unknown as number;
     if (worker) listen();
     else {
-      worker = start();
-      worker.onmessage = ({ data }: MessageEvent<Reply>) => {
-        if (!now) return;
+      const mine = worker = start();
+      mine.onmessage = ({ data }: MessageEvent<Reply>) => {
+        // A worker that was stopped must not answer for the next diagram.
+        if (!now || worker !== mine) return;
         if (data === 'working') return listen();
-        finish((job) => ('svg' in data ? job.done(data.svg) : job.fail(new Error(data.fault))));
+        finish((done) => ('svg' in data ? done.done(data.svg) : done.fail(new Error(data.fault))));
       };
-      worker.onerror = () => stop(false);
+      mine.onerror = () => { if (worker === mine) stop(false); };
     }
-    worker.postMessage({ source: now.source, dark: now.dark });
+    job.signal.addEventListener('abort', () => {
+      if (now !== job) return;
+      clearTimeout(limit);
+      limit = setTimeout(() => stop(false), GRACE) as unknown as number;
+    });
+    worker.postMessage({ source: job.source, dark: job.dark });
   };
   return (source: string, dark: boolean, signal: AbortSignal) => new Promise<string>((done, fail) => {
     waiting.push({ key: `${dark}${source}`, source, dark, signal, done, fail });

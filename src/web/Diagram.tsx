@@ -29,7 +29,10 @@ export function Diagram({ source, title }: { source: string; title: string }) {
   const [near, setNear] = useState(false);
   const box = useRef<HTMLElement>(null);
   useEffect(() => {
-    const watch = new IntersectionObserver(([entry]) => { if (entry.isIntersecting) { setNear(true); watch.disconnect(); } }, { rootMargin: '600px' });
+    // The page scrolls inside an element, and only a margin around that element lets drawing start early.
+    let root = box.current!.parentElement;
+    while (root && !/auto|scroll/.test(getComputedStyle(root).overflowY)) root = root.parentElement;
+    const watch = new IntersectionObserver(([entry]) => { if (entry.isIntersecting) { setNear(true); watch.disconnect(); } }, { root, rootMargin: '600px' });
     watch.observe(box.current!);
     return () => watch.disconnect();
   }, []);
