@@ -1,6 +1,7 @@
 /** Invented sample content for the UI preview. Replaced by the API in OFF-146 and OFF-147. */
 export type Visibility = 'public' | 'company' | 'team' | 'private';
-export type Role = 'owner' | 'editor' | 'viewer';
+/** `none`: you are not in this team, so you see only what it opens to others. */
+export type Role = 'owner' | 'editor' | 'viewer' | 'none';
 
 export interface Version { by: string; when: string; note: string; body?: string }
 
@@ -57,7 +58,7 @@ export const teams: Team[] = [
     ],
   },
   {
-    id: 'people', name: 'People', color: '#c2255c', banner: 'graph', role: 'viewer',
+    id: 'people', name: 'People', color: '#c2255c', banner: 'graph', role: 'none',
     about: 'Joining, growing and taking time off.',
     owners: ['Amara Osei'],
     news: [
@@ -66,13 +67,13 @@ export const teams: Team[] = [
     ],
   },
   {
-    id: 'operations', name: 'Operations', color: '#b8480f', banner: 'graph', role: 'viewer',
+    id: 'operations', name: 'Operations', color: '#b8480f', banner: 'graph', role: 'none',
     about: 'Suppliers, equipment and keeping the doors open.',
     owners: ['Tomas Varga'],
     news: [{ title: 'Laptop orders pause until 5 January', when: '21 Dec', page: 'equipment' }],
   },
   {
-    id: 'finance', name: 'Finance', color: '#0b7a53', banner: 'graph', role: 'viewer',
+    id: 'finance', name: 'Finance', color: '#0b7a53', banner: 'graph', role: 'none',
     about: 'Budgets, expenses and month end.',
     owners: ['Leila Haddad'],
     news: [{ title: 'Submit December expenses by the 29th', when: '20 Dec', page: 'expenses' }],
@@ -240,4 +241,8 @@ Record it in [[Incident response]] and add the missing check to the [[Release ch
 - **Site:** a team's home, with its own pages and theme
 - **Guide:** a page written to be followed step by step
 - **Share:** giving one named person access to a page`, { draftFrom: 'ChatGPT' }),
+  // Pages Noor cannot open, to show that other teams' restricted pages stay hidden.
+  p('pay-review', 'finance', 'Pay review', 'team', 'Leila Haddad', '17 Dec', `Working notes for the finance team. See [[Budgets]].`),
+  p('hiring-notes', 'people', 'Interview notes', 'private', 'Amara Osei', '16 Dec', `Notes for my own use. See [[Hiring]].`),
+  p('tooling-budget', 'finance', 'Engineering tooling budget', 'private', 'Leila Haddad', '15 Dec', `Shared with Noor for comment. It feeds into [[Budgets]].`, { shares: ['Noor Ellis'] }),
 ];

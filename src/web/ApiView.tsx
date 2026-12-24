@@ -137,7 +137,7 @@ function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone: (api: 
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const load = (source: string) => {
-    try { const api = addApi(source); onDone(api); notify(`Imported ${api.operations.length} endpoint${api.operations.length === 1 ? '' : 's'}`); onClose(); go('#api'); } catch (e) { setError((e as Error).message); }
+    try { const api = addApi(source); onDone(api); notify(`Imported ${api.operations.length} endpoint${api.operations.length === 1 ? '' : 's'}`); onClose(); go('#api'); } catch (e) { setError(e instanceof RangeError ? 'This specification is nested too deeply to show.' : (e as Error).message); }
   };
   return (
     <Dialog title="Import an OpenAPI specification" onClose={onClose}>

@@ -38,35 +38,40 @@ export function parseSpec(source: string | Obj, id: string): Api {
     }
     return isObj(at) ? at : {};
   };
-  const typeOf = (raw: any): string => {
+  const typeOf = (raw: any, depth = 0): string => {
     const s = deref(raw);
-    if (Array.isArray(s.enum)) return s.enum.map(String).join(' or ');
+    if (Array.isArray(s.enum)) return s.enum.slice(0, 12).map(String).join(' or ');
     const type = Array.isArray(s.type) ? s.type.join(' or ') : text(s.type);
-    if (type === 'array') return `list of ${typeOf(s.items)}`;
+    if (type === 'array') return depth > 3 ? 'list' : `list of ${typeOf(s.items, depth + 1)}`;
     return [type || (s.properties ? 'object' : 'any'), text(s.format)].filter(Boolean).join(', ');
   };
-  const sample = (raw: any, depth = 0): unknown => {
+  /** Builds an example. Stops at schemas that contain themselves and after a fixed amount of work. */
+  let left = 0;
+  const sample = (raw: any) => { left = 400; return build(raw, []); };
+  const build = (raw: any, inside: Obj[]): unknown => {
     const s = deref(raw);
-    if (depth > 6) return null;
+    if (inside.length > 6 || inside.includes(s) || --left < 0) return null;
+    const within = [...inside, s];
     if (s.example !== undefined) return s.example;
     if (Array.isArray(s.examples) && s.examples.length) return s.examples[0];
     if (s.default !== undefined) return s.default;
     if (Array.isArray(s.enum)) return s.enum[0];
-    if (Array.isArray(s.allOf)) return Object.assign({}, ...s.allOf.map((x: any) => sample(x, depth + 1)));
+    if (Array.isArray(s.allOf)) return Object.assign({}, ...s.allOf.map((x: any) => build(x, within)));
     const either = s.oneOf ?? s.anyOf;
-    if (Array.isArray(either) && either.length) return sample(either[0], depth + 1);
+    if (Array.isArray(either) && either.length) return build(either[0], within);
     const type = Array.isArray(s.type) ? s.type[0] : s.type;
-    if (type === 'array') return [sample(s.items, depth + 1)];
-    if (type === 'object' || s.properties) return Object.fromEntries(Object.entries(isObj(s.properties) ? s.properties : {}).map(([k, v]) => [k, sample(v, depth + 1)]));
+    if (type === 'array') return [build(s.items, within)];
+    if (type === 'object' || s.properties) return Object.fromEntries(Object.entries(isObj(s.properties) ? s.properties : {}).map(([k, v]) => [k, build(v, within)]));
     return type === 'integer' || type === 'number' ? 1 : type === 'boolean' ? true : type === 'null' ? null : 'text';
   };
-  const fields = (raw: any, prefix = '', depth = 0): Field[] => {
+  const fields = (raw: any): Field[] => { left = 400; return list(raw, '', 0); };
+  const list = (raw: any, prefix: string, depth: number): Field[] => {
     const s = deref(raw);
-    if (s.type === 'array') return depth > 3 ? [] : fields(s.items, `${prefix}[].`.replace('.[]', '[]'), depth + 1);
+    if (s.type === 'array') return depth > 3 ? [] : list(s.items, `${prefix}[].`.replace('.[]', '[]'), depth + 1);
     const parts = Array.isArray(s.allOf) ? s.allOf.map(deref) : [s];
-    return parts.flatMap((part: Obj) => Object.entries(isObj(part.properties) ? part.properties : {}).flatMap(([name, v]) => [
+    return parts.flatMap((part: Obj) => Object.entries(isObj(part.properties) ? part.properties : {}).flatMap(([name, v]) => --left < 0 ? [] : [
       { name: prefix + name, type: typeOf(v), required: Array.isArray(part.required) && part.required.includes(name), about: text(deref(v).description) },
-      ...(depth < 3 ? fields(v, `${prefix}${name}.`, depth + 1) : []),
+      ...(depth < 3 ? list(v, `${prefix}${name}.`, depth + 1) : []),
     ]));
   };
   const content = (raw: any) => {
@@ -121,14 +126,16 @@ export function parseSpec(source: string | Obj, id: string): Api {
 
 export interface Request { method: string; url: string; headers: [string, string][]; body?: string }
 
+/** Encodes text for an address, even when it is not valid Unicode. */
+const encode = (v: string) => encodeURIComponent(v.replace(/\p{Surrogate}/gu, '\uFFFD'));
 const pathKey = (q: Param) => `${q.in} ${q.name}`;
 
 /** The token is never written into the request: examples carry a placeholder instead. */
 export function buildRequest(op: Operation, server: string, values: Record<string, string>, body: string): Request {
   const of = (q: Param) => values[pathKey(q)] ?? '';
   let path = op.path;
-  for (const q of op.params) if (q.in === 'path') path = path.replaceAll(`{${q.name}}`, encodeURIComponent(of(q)));
-  const query = op.params.filter((q) => q.in === 'query' && of(q)).map((q) => `${encodeURIComponent(q.name)}=${encodeURIComponent(of(q))}`).join('&');
+  for (const q of op.params) if (q.in === 'path') path = path.replaceAll(`{${q.name}}`, () => encode(of(q)));
+  const query = op.params.filter((q) => q.in === 'query' && of(q)).map((q) => `${encode(q.name)}=${encode(of(q))}`).join('&');
   const headers: [string, string][] = op.params.filter((q) => q.in === 'header' && of(q)).map((q) => [q.name, of(q).replace(/[\r\n]+/g, ' ')]);
   if (op.secured) headers.push(['Authorization', 'Bearer YOUR_TOKEN']);
   if (op.body) headers.push(['Content-Type', op.body.type]);

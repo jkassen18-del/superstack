@@ -3,17 +3,17 @@ import { Icon, type IconName } from './icons';
 import { templates } from './blocks';
 import { linkTitles } from './graph';
 import { colors, me, type Page, type Team, type Visibility } from './sample';
-import { canPublish, go, levels, useApp } from './state';
+import { canPublish, focusSoon, go, HEADING, levels, useApp, writes } from './state';
 
-export function Dialog({ title, onClose, children, className = '' }: { title: string; onClose: () => void; children: ReactNode; className?: string }) {
+export function Dialog({ title, onClose, children, className = '', bare }: { title: string; onClose: () => void; children: ReactNode; className?: string; /** Hides the title bar. The content must offer a way to close. */ bare?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   const heading = useId();
-  useEffect(() => { const d = ref.current; const before = document.activeElement as HTMLElement | null; if (d && !d.open) { d.showModal(); d.querySelector<HTMLElement>('[data-first]')?.focus(); } return () => { d?.close(); if (before?.isConnected) before.focus(); }; }, []);
+  useEffect(() => { const d = ref.current; const before = document.activeElement as HTMLElement | null; if (d && !d.open) { d.showModal(); d.querySelector<HTMLElement>('[data-first]')?.focus(); } return () => { d?.close(); if (before?.isConnected) before.focus(); focusSoon(HEADING); }; }, []);
   return (
     <dialog ref={ref} className={className} aria-labelledby={heading} onCancel={(e) => { e.preventDefault(); onClose(); }}
       onMouseDown={(e) => { if (e.target === ref.current) onClose(); }}>
       <div className="sheet">
-        <header><h2 id={heading}>{title}</h2><button className="icon-button" aria-label="Close" onClick={onClose}><Icon name="close" /></button></header>
+        {bare ? <h2 id={heading} className="sr">{title}</h2> : <header><h2 id={heading}>{title}</h2><button className="icon-button" aria-label="Close" onClick={onClose}><Icon name="close" /></button></header>}
         {children}
       </div>
     </dialog>
@@ -45,6 +45,15 @@ export function ShareDialog({ page, team, onClose }: { page: Page; team: Team; o
   const [level, setLevel] = useState(page.visibility);
   const [people, setPeople] = useState(page.shares ?? []);
   const [name, setName] = useState('');
+  /** People removed by choosing Private, put back if another level is chosen before saving. */
+  const [held, setHeld] = useState<string[]>([]);
+  const pick = (next: Visibility) => {
+    if (page.visibility !== 'private' && (next === 'private') !== (level === 'private')) {
+      setPeople(next === 'private' ? [] : [...new Set([...held, ...people])]);
+      setHeld(next === 'private' ? people : []);
+    }
+    setLevel(next);
+  };
   const add = () => { const n = name.trim(); if (n && !people.includes(n)) setPeople([...people, n]); setName(''); };
   return (
     <Dialog title={`Share “${page.title}”`} onClose={onClose}>
@@ -56,8 +65,8 @@ export function ShareDialog({ page, team, onClose }: { page: Page; team: Team; o
         <li><Avatar name={page.author} /><span>{page.author}</span><small>Author</small></li>
         {people.map((n) => <li key={n}><Avatar name={n} /><span>{n}</span><button className="text-button" onClick={() => setPeople(people.filter((x) => x !== n))} aria-label={`Remove ${n}`}>Remove</button></li>)}
       </ul>
-      <LevelPicker value={level} team={team} author={page.author} onChange={(v) => { setLevel(v); if (v === 'private' && page.visibility !== 'private') setPeople([]); }} />
-      {level === 'private' && page.visibility !== 'private' && <p className="hint">Making a page private removes everyone it was shared with.</p>}
+      <LevelPicker value={level} team={team} author={page.author} onChange={pick} />
+      {level === 'private' && page.visibility !== 'private' && !!held.length && <p className="hint">Making a page private removes everyone it was shared with.</p>}
       <footer><button className="button" onClick={onClose}>Cancel</button><button className="button primary" onClick={() => { changePage(page.id, { visibility: level, shares: people }); notify('Sharing updated'); onClose(); }}>Save sharing</button></footer>
     </Dialog>
   );
@@ -97,7 +106,7 @@ export function ThemeDialog({ team, onClose }: { team: Team; onClose: () => void
 
 export function TemplateDialog({ initial, onClose }: { initial: string; onClose: () => void }) {
   const { teams, create } = useApp();
-  const mine = teams.filter((t) => t.role !== 'viewer');
+  const mine = teams.filter((t) => writes(t.role));
   const [team, setTeam] = useState(initial);
   return (
     <Dialog title="Create a page" className="wide templates" onClose={onClose}>
@@ -124,7 +133,7 @@ export function Palette({ initial, onClose, onTheme }: { initial: string; onClos
   const items = useMemo(() => {
     const q = query.trim().toLowerCase();
     const jump = (hash: string) => () => go(hash);
-    const mine = teams.find((t) => t.role !== 'viewer')!;
+    const mine = teams.find((t) => writes(t.role))!;
     const actions: Item[] = [
       { key: 'a-new', label: 'Create a page', detail: mine.name, icon: 'plus', run: () => setCreating(mine.id) },
       { key: 'a-home', label: 'Go to home', detail: 'All sites', icon: 'home', run: jump('#home') },
@@ -151,7 +160,7 @@ export function Palette({ initial, onClose, onTheme }: { initial: string; onClos
   const choose = (item?: Item) => { if (item) { onClose(); item.run(); } };
   useEffect(() => { list.current?.children[at]?.scrollIntoView({ block: 'nearest' }); }, [at]);
   return (
-    <Dialog title="Search and commands" className="palette" onClose={onClose}>
+    <Dialog title="Search and commands" className="palette" bare onClose={onClose}>
       <div className="query"><Icon name="search" size={18} />
         <input data-first role="combobox" aria-expanded="true" aria-controls="results" aria-activedescendant={items[at] ? `r-${at}` : undefined} aria-label="Search pages and commands" placeholder="Search pages, sites and commands" value={query}
           onChange={(e) => { setQuery(e.target.value); setAt(0); }}
@@ -159,7 +168,7 @@ export function Palette({ initial, onClose, onTheme }: { initial: string; onClos
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (items.length) setAt((at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length); }
             if (e.key === 'Enter') { e.preventDefault(); choose(items[at]); }
           }} />
-        <kbd>Esc</kbd></div>
+        <button className="esc" aria-label="Esc, close" onClick={onClose}><kbd>Esc</kbd></button></div>
       <ul id="results" role="listbox" aria-label="Results" ref={list}>
         {items.map((item, i) => (
           <li key={item.key} id={`r-${i}`} role="option" aria-selected={i === at} onMouseMove={() => setAt(i)} onClick={() => choose(item)}>

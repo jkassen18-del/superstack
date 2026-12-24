@@ -2,16 +2,24 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { sampleSpec } from './api-sample';
 import { templates, type Template } from './blocks';
 import { parseSpec, type Api } from './openapi';
-import { me, pages as samplePages, teams as sampleTeams, type Page, type Team, type Visibility } from './sample';
+import { me, pages as samplePages, teams as sampleTeams, type Page, type Role, type Team, type Visibility } from './sample';
 
 /** Hash routes keep the preview on one static file. Real paths (`/d/<team>`) come with OFF-146. */
-export type Route = { view: 'home' | 'graph' | 'drafts' | 'api' } | { view: 'site' | 'page' | 'edit' | 'operation'; id: string };
+export type Route = { view: 'home' | 'graph' | 'drafts' | 'api' | 'missing' } | { view: 'site' | 'page' | 'edit' | 'operation'; id: string };
 
 export function parseRoute(hash: string): Route {
   const found = /^#(d|p|e|a)-([a-z0-9-]+)$/.exec(hash);
   if (found) return { view: ({ d: 'site', p: 'page', e: 'edit', a: 'operation' } as const)[found[1] as 'd' | 'p' | 'e' | 'a'], id: found[2] };
-  return { view: (['graph', 'drafts', 'api'] as const).find((view) => hash === `#${view}`) ?? 'home' };
+  return { view: (['graph', 'drafts', 'api'] as const).find((view) => hash === `#${view}`) ?? (/^#(?!home$|h-)./.test(hash) ? 'missing' : 'home') };
 }
+/** Puts focus somewhere useful when the control that had it has gone. */
+export const focusSoon = (selector: string, always = false) => requestAnimationFrame(() => {
+  if (!always && document.activeElement && document.activeElement !== document.body) return;
+  const el = document.querySelector<HTMLElement>(selector);
+  if (el && el.tabIndex < 0 && !el.hasAttribute('tabindex')) el.tabIndex = -1;
+  el?.focus({ preventScroll: !always });
+});
+export const HEADING = '#title, #main h1';
 export const go = (hash: string) => { window.location.hash = hash; };
 
 export const levels: Record<Visibility, { label: string; about: string }> = {
@@ -29,14 +37,16 @@ function useStore() {
   const [find, setFind] = useState<string>();
   /** Team preselected while the template picker is open. */
   const [creating, setCreating] = useState<string>();
-  const [pages, setPages] = useState<Page[]>(samplePages);
+  const [all, setPages] = useState<Page[]>(samplePages);
   const [teams, setTeams] = useState<Team[]>(sampleTeams);
-  const [toast, setToast] = useState('');
+  const [toast, setToast] = useState<{ text: string; undo?: () => void }>();
+  /** Unpublished edits to published pages, kept when you leave the editor. */
+  const [work, setWork] = useState<Record<string, { title: string; body: string }>>({});
   const timer = useRef(0);
-  const notify = useCallback((text: string) => {
+  const notify = useCallback((text: string, undo?: () => void) => {
     window.clearTimeout(timer.current);
-    setToast(text);
-    timer.current = window.setTimeout(() => setToast(''), 4000);
+    setToast({ text, undo });
+    timer.current = window.setTimeout(() => setToast(undefined), undo ? 12000 : 4000);
   }, []);
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
@@ -44,20 +54,27 @@ function useStore() {
     setPages((all) => all.map((page) => (page.id === id ? { ...page, ...change } : page))), []);
   const changeTeam = useCallback((id: string, change: Partial<Team>) =>
     setTeams((all) => all.map((team) => (team.id === id ? { ...team, ...change } : team))), []);
-  const publish = useCallback((id: string, body: string, title: string, visibility?: Visibility) =>
+  const keep = useCallback((id: string, edit?: { title: string; body: string }) =>
+    setWork(({ [id]: _, ...rest }) => (edit ? { ...rest, [id]: edit } : rest)), []);
+  const publish = useCallback((id: string, body: string, title: string, visibility?: Visibility) => {
+    keep(id);
     setPages((all) => all.map((page) => page.id !== id ? page : {
       ...page, body, title, updated: 'Just now', draftFrom: undefined, visibility: visibility ?? page.visibility,
       history: [
         { by: me, when: 'Just now', note: page.draftFrom ? 'Published the draft' : 'Edited the page' },
         ...(page.history ?? [{ by: page.author, when: page.updated, note: 'Earlier version' }]).map((v, i) => (i === 0 && !v.body ? { ...v, body: page.body } : v)),
       ],
-    })), []);
+    }));
+  }, [keep]);
   const create = useCallback((team: string, template: Template = templates[0]) => {
     const id = `new-${Date.now().toString(36)}`;
     setPages((all) => [...all, { id, team, title: template.title.trim() || 'Untitled', visibility: 'private', author: me, updated: 'Just now', body: template.body, draftFrom: 'you' }]);
     go(`#e-${id}`);
   }, []);
-  const remove = useCallback((id: string) => setPages((all) => all.filter((page) => page.id !== id)), []);
+  const discard = useCallback((page: Page) => {
+    setPages((all) => all.filter((x) => x.id !== page.id));
+    notify('Draft discarded', () => { setPages((all) => [...all, page]); notify('Draft restored'); go(`#p-${page.id}`); });
+  }, [notify]);
 
   const addApi = useCallback((source: string) => {
     const api = parseSpec(source, `import-${Date.now().toString(36)}`);
@@ -66,19 +83,26 @@ function useStore() {
   }, []);
 
   return useMemo(() => {
+    const team = (id: string) => teams.find((t) => t.id === id)!;
+    // Everything on screen starts from this list, so a hidden page is missing from every view.
+    const pages = all.filter((page) => canRead(page, team(page.team).role));
     const published = pages.filter((page) => !page.draftFrom);
     return {
-      pages, published, drafts: pages.filter((page) => page.draftFrom), teams, toast, notify, changePage, changeTeam, publish, create, remove, apis, addApi, find, setFind, creating, setCreating,
-      team: (id: string) => teams.find((t) => t.id === id)!,
+      pages, published, drafts: pages.filter((page) => page.draftFrom), teams, toast, notify, changePage, changeTeam, publish, create, discard, work, keep, apis, addApi, find, setFind, creating, setCreating, team,
       byTitle: (title: string) => published.find((page) => page.title.toLowerCase() === title.toLowerCase()),
     };
-  }, [pages, teams, toast, notify, changePage, changeTeam, publish, create, remove, apis, addApi, find, creating]);
+  }, [all, teams, toast, notify, changePage, changeTeam, publish, create, discard, work, keep, apis, addApi, find, creating]);
 }
 
 const Store = createContext<ReturnType<typeof useStore> | null>(null);
 export const StoreProvider = ({ children }: { children: ReactNode }) => <Store.Provider value={useStore()}>{children}</Store.Provider>;
 export const useApp = () => useContext(Store)!;
 
-/** Mirrors decision 0003 for display only. The server decides. */
-export const canEdit = (page: Page, team: Team) => (page.visibility === 'private' ? page.author === me : team.role !== 'viewer');
+/** These mirror decision 0003 for display only. The server decides. */
+export const writes = (role: Role) => role === 'owner' || role === 'editor';
+/** Company and public pages are open to every member. Team pages need a role there; private pages are the author's. A share adds a reader. */
+export const canRead = (page: Page, role: Role, who = me) =>
+  page.visibility === 'public' || page.visibility === 'company' || !!page.shares?.includes(who)
+  || (page.visibility === 'team' ? role !== 'none' : page.author === who);
+export const canEdit = (page: Page, team: Team) => writes(team.role) && (page.visibility !== 'private' || page.author === me);
 export const canPublish = (level: Visibility, team: Team) => level !== 'public' || team.role === 'owner';

@@ -1,14 +1,15 @@
 import { useMemo, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react';
 import { Avatar, Dialog, HistoryDialog, LevelPicker, ShareDialog, ThemeDialog } from './dialogs';
 import { Endpoint } from './ApiView';
+import { Boundary } from './Boundary';
 import { blocks, type Block } from './blocks';
 import { Comments, Labels } from './collab';
 import { edgesOf, linkTitles } from './graph';
 import { GraphView } from './GraphView';
 import { Icon, type IconName } from './icons';
-import { headings, Markdown, slug, type LinkRenderer } from './markdown';
+import { headings, Markdown, type LinkRenderer } from './markdown';
 import type { Page, Team, Visibility } from './sample';
-import { canEdit, canPublish, go, levels, useApp } from './state';
+import { canEdit, canPublish, go, levels, useApp, writes } from './state';
 
 const tone = (color: string) => ({ '--team': color }) as CSSProperties;
 const lead = (page: Page) => (page.body.split('\n').find((l) => /^[A-Z]/.test(l)) ?? '').replace(/\[\[([^\]|]+\|)?([^\]]+)\]\]/g, '$2').replace(/\{status:[^}]*\}|[*`]/g, '');
@@ -39,7 +40,7 @@ const Banner = ({ team }: { team: Team }) => {
 export function HomeView({ onSearch }: { onSearch: () => void }) {
   const { published, teams, drafts } = useApp();
   const recent = ['incident-response', 'on-call', 'leave', 'equipment', 'expenses', 'writing'].map((id) => published.find((x) => x.id === id)).filter((x): x is Page => !!x);
-  const news = teams.flatMap((t) => t.news.slice(0, 1).map((n) => ({ ...n, team: t })));
+  const news = teams.flatMap((t) => t.news.filter((n) => published.some((x) => x.id === n.page)).slice(0, 1).map((n) => ({ ...n, team: t })));
   return (
     <div className="home">
       <section className="hero">
@@ -79,6 +80,7 @@ export function SiteView({ team }: { team: Team }) {
   const [tab, setTab] = useState<'overview' | 'pages' | 'graph'>('overview');
   const mine = published.filter((x) => x.team === team.id);
   const guides = mine.filter((x) => x.guide);
+  const news = team.news.filter((n) => mine.some((x) => x.id === n.page));
   return (
     <div className="site">
       <header className="site-banner">
@@ -90,8 +92,9 @@ export function SiteView({ team }: { team: Team }) {
           {(['overview', 'pages', 'graph'] as const).map((t) => <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)}>{{ overview: 'Overview', pages: 'All pages', graph: 'Graph' }[t]}</button>)}
         </div>
         {team.role === 'owner' && <button className="button" onClick={() => setTheme(true)}><Icon name="palette" />Customise</button>}
-        {team.role !== 'viewer' && <button className="button primary" onClick={() => setCreating(team.id)}><Icon name="plus" />New page</button>}
+        {writes(team.role) && <button className="button primary" onClick={() => setCreating(team.id)}><Icon name="plus" />New page</button>}
       </div>
+      {team.role === 'none' && <p className="hint outside">You are not in {team.name}. You see only the pages this team has opened to everyone, or shared with you.</p>}
       {tab === 'overview' && (
         <div className="split">
           <section><h2>Guides</h2>
@@ -99,7 +102,7 @@ export function SiteView({ team }: { team: Team }) {
           </section>
           <section>
             <h2>News</h2>
-            <ul className="news">{team.news.map((n) => <li key={n.title}><a href={`#p-${n.page}`}>{n.title}</a><small>{n.when}</small></li>)}</ul>
+            <ul className="news">{news.map((n) => <li key={n.title}><a href={`#p-${n.page}`}>{n.title}</a><small>{n.when}</small></li>)}</ul>
             <h2>{team.owners.length > 1 ? 'Owners' : 'Owner'}</h2>
             <ul className="people">{team.owners.map((o) => <li key={o}><Avatar name={o} /><span>{o}</span></li>)}</ul>
           </section>
@@ -154,7 +157,7 @@ export function PageView({ page }: { page: Page }) {
   const close = () => setOpen(undefined);
   const back = app.published.filter((x) => x.id !== page.id && linkTitles(x.body).some((t) => t.toLowerCase() === page.title.toLowerCase()));
   const local = useMemo(() => {
-    const all = page.draftFrom ? [...app.published, page] : app.published;
+    const all = app.published;
     const ids = new Set([page.id, ...edgesOf(all).flatMap((l) => (l.from === page.id ? [l.to] : l.to === page.id ? [l.from] : []))]);
     return all.filter((x) => ids.has(x.id));
   }, [app.published, page]);
@@ -167,7 +170,7 @@ export function PageView({ page }: { page: Page }) {
     ['share', 'Share', () => setOpen('share'), editable && !page.draftFrom],
     ['history', 'History', () => setOpen('history'), editable && !page.draftFrom],
     ['watch', page.watching ? 'Stop watching' : 'Watch', () => { app.changePage(page.id, { watching: !page.watching }); app.notify(page.watching ? 'You stopped watching this page' : 'You are watching this page'); }, !page.draftFrom],
-    ['export', 'Export', () => setOpen('export'), true],
+    ['export', 'Export', () => setOpen('export'), !page.draftFrom],
     ['link', 'Copy link', () => void copy(), !page.draftFrom],
   ];
   return (
@@ -176,9 +179,10 @@ export function PageView({ page }: { page: Page }) {
         <nav className="crumbs" aria-label="Breadcrumb"><a href={`#d-${team.id}`}><i style={{ background: team.color }} />{team.name}</a><Icon name="chevron" size={13} /><span aria-current="page">{page.title}</span></nav>
         {page.draftFrom && (
           <div className="draft-bar"><Icon name="private" /><p><strong>Private draft from {page.draftFrom}.</strong> Nobody else can see it until you publish.</p>
-            <button className="button" onClick={() => { app.remove(page.id); app.notify('Draft discarded'); go('#drafts'); }}>Discard</button>
-            <button className="button primary" onClick={() => setOpen('publish')}>Publish</button></div>
+            <button className="button" onClick={() => { app.discard(page); go('#drafts'); }}>Discard</button>
+            <button className="button primary" disabled={!page.body.trim()} onClick={() => setOpen('publish')}>Publish</button></div>
         )}
+        {app.work[page.id] && editable && <div className="draft-bar"><Icon name="edit" /><p><strong>You have unpublished changes.</strong> Nobody else can see them.</p><button className="button" onClick={() => app.keep(page.id)}>Discard changes</button><a className="button primary" href={`#e-${page.id}`}>Continue</a></div>}
         <h1>{page.title}</h1>
         <div className="byline"><Avatar name={page.author} /><span>{page.author}</span><time>{page.updated}</time><Level level={page.visibility} team={team.name} /></div>
         <Labels page={page} editable={editable} />
@@ -189,12 +193,12 @@ export function PageView({ page }: { page: Page }) {
         {actions.filter((a) => a[3]).map(([icon, label, run]) => <button key={label} onClick={run} aria-label={label} data-on={label === 'Stop watching' || undefined}><Icon name={icon} size={18} /><span>{label}</span></button>)}
       </div>
       <aside className="rail" aria-label="About this page">
-        {toc.length > 1 && <section><h2>On this page</h2><ul>{toc.map((t) => <li key={t}><a href={`#h-${slug(t)}`} onClick={(e) => { e.preventDefault(); const h = document.getElementById(`h-${slug(t)}`); h?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); h?.focus({ preventScroll: true }); }}>{t}</a></li>)}</ul></section>}
+        {toc.length > 1 && <section><h2>On this page</h2><ul>{toc.map((t) => <li key={t.id}><a href={`#${t.id}`} onClick={(e) => { e.preventDefault(); const h = document.getElementById(t.id); h?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); h?.focus({ preventScroll: true }); }}>{t.text}</a></li>)}</ul></section>}
         {local.length > 1 && <section><h2>Nearby pages</h2><div className="local"><GraphView pages={local} teams={app.teams} focus={page.id} label="Pages linked to this one" /></div></section>}
         <section><h2>Linked from</h2>{back.length ? <ul>{back.map((b) => <li key={b.id}><a href={`#p-${b.id}`}><i style={{ background: app.team(b.team).color }} />{b.title}</a></li>)}</ul> : <p>No pages link here yet.</p>}</section>
       </aside>
       {open === 'share' && <ShareDialog page={page} team={team} onClose={close} />}
-      {open === 'history' && <HistoryDialog page={page} editable={editable} onClose={close} preview={doc} />}
+      {open === 'history' && <HistoryDialog page={page} editable={editable && canPublish(page.visibility, team)} onClose={close} preview={doc} />}
       {open === 'publish' && <PublishDialog page={page} team={team} body={page.body} title={page.title} onClose={close} />}
       {open === 'export' && (
         <Dialog title="Export" onClose={close}>
@@ -234,8 +238,16 @@ export function EditView({ page }: { page: Page }) {
   const app = useApp();
   const doc = useDoc();
   const team = app.team(page.team);
-  const [title, setTitle] = useState(page.title === 'Untitled' ? '' : page.title);
-  const [body, setBody] = useState(page.body);
+  const kept = app.work[page.id];
+  const [title, setTitle] = useState(kept?.title ?? (page.title === 'Untitled' ? '' : page.title));
+  const [body, setBody] = useState(kept?.body ?? page.body);
+  /** Every change is kept: a draft is updated, and edits to a published page wait beside it. */
+  const update = (t: string, b: string) => {
+    setTitle(t);
+    setBody(b);
+    if (page.draftFrom) app.changePage(page.id, { title: t.trim() || 'Untitled', body: b });
+    else app.keep(page.id, t !== page.title || b !== page.body ? { title: t, body: b } : undefined);
+  };
   const [show, setShow] = useState<'write' | 'read'>('write');
   const [asking, setAsking] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -245,11 +257,16 @@ export function EditView({ page }: { page: Page }) {
     const el = area.current!;
     const b = el.selectionEnd, a = from ?? el.selectionStart;
     const text = (from === undefined && body.slice(a, b)) || sample;
-    setBody(body.slice(0, a) + before + text + after + body.slice(b));
+    const start = a + before.length;
     setSlash(undefined);
-    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(a + before.length, a + before.length + text.length); });
+    el.focus();
+    el.setSelectionRange(a, b);
+    // Typing it in, rather than replacing the value, keeps the browser's undo working.
+    if (!document.execCommand('insertText', false, before + text + after)) update(title, body.slice(0, a) + before + text + after + body.slice(b));
+    requestAnimationFrame(() => el.setSelectionRange(start, start + text.length));
   };
-  const found = slash ? blocks.filter((x) => x.name.toLowerCase().includes(slash.query.toLowerCase())) : [];
+  const found = slash ? blocks.filter((x) => x.name.toLowerCase().includes(slash.query.toLowerCase()))
+    .sort((a, b) => Number(b.name.toLowerCase().startsWith(slash.query.toLowerCase())) - Number(a.name.toLowerCase().startsWith(slash.query.toLowerCase()))) : [];
   /** Opens the block menu when a line starts with `/`. */
   const look = () => {
     const el = area.current!, hit = /(?:^|\n)\/([a-z ]{0,20})$/i.exec(el.value.slice(0, el.selectionStart));
@@ -263,21 +280,22 @@ export function EditView({ page }: { page: Page }) {
   return (
     <div className="editor" data-show={show}>
       <header>
-        <a className="button" href={page.body || !page.draftFrom ? `#p-${page.id}` : `#d-${team.id}`}>Cancel</a>
-        <span className="hint">{changed ? 'Unsaved changes' : 'No changes yet'}</span>
+        <a className="button" href={page.body || !page.draftFrom ? `#p-${page.id}` : `#d-${team.id}`}>Close</a>
+        {changed && !page.draftFrom && <button className="button" onClick={() => { update(page.title, page.body); app.notify('Changes discarded'); }}>Discard changes</button>}
+        <span className="hint">{page.draftFrom ? 'Kept in your drafts' : changed ? 'Kept for you, not published' : 'No changes yet'}</span>
         <div className="toggle" role="group" aria-label="Editor view"><button aria-pressed={show === 'write'} onClick={() => setShow('write')}>Write</button><button aria-pressed={show === 'read'} onClick={() => setShow('read')}>Read</button></div>
         {blocked ? <span className="hint">A {team.name} owner must publish public pages</span> : <button className="button primary" disabled={!title.trim() || !body.trim() || !changed && !page.draftFrom} onClick={() => setAsking(true)}>Publish</button>}
       </header>
       <div className="panes">
         <div className="write">
           <label className="sr" htmlFor="title">Title</label>
-          <input id="title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Page title" />
+          <input id="title" value={title} onChange={(e) => update(e.target.value, body)} placeholder="Page title" />
           <div className="tools" role="toolbar" aria-label="Insert">
             {blocks.map((x) => <button key={x.name} title={x.about} onClick={() => insert(x)}>{x.name}</button>)}
           </div>
           <label className="sr" htmlFor="body">Page text in Markdown</label>
-<div className="area">
-            <textarea id="body" ref={area} value={body} onChange={(e) => { setBody(e.target.value); look(); }} placeholder="Write in Markdown. Type / to insert a block, or [[ ]] to link a page." spellCheck
+          <div className="area">
+            <textarea id="body" ref={area} value={body} onChange={(e) => { update(title, e.target.value); look(); }} placeholder="Write in Markdown. Type / to insert a block, or [[ ]] to link a page." spellCheck
               onBlur={() => setSlash(undefined)} onScroll={() => setSlash(undefined)}
               onKeyDown={(e) => {
                 if (!slash || !found.length) return;
@@ -293,7 +311,7 @@ export function EditView({ page }: { page: Page }) {
             <span className="sr" role="status">{slash && found.length ? `${found[slash.at].name}, ${slash.at + 1} of ${found.length}. Press Enter to insert.` : ''}</span>
           </div>
         </div>
-        <div className="read" tabIndex={0} role="region" aria-label="Preview"><h1>{title || 'Untitled'}</h1><div className="doc">{doc(body)}</div></div>
+        <div className="read" tabIndex={0} role="region" aria-label="Preview"><h1>{title || 'Untitled'}</h1><div className="doc"><Boundary reset={body} fallback={<p className="hint">This text cannot be previewed yet. Your writing is kept.</p>}>{doc(body)}</Boundary></div></div>
       </div>
       {asking && <PublishDialog page={page} team={team} body={body} title={title.trim()} onClose={() => setAsking(false)} />}
     </div>

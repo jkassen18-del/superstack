@@ -41,6 +41,23 @@ describe('reading a specification', () => {
     expect(odd.operations).toHaveLength(3);
   });
 
+  it('stays quick when schemas contain themselves many times', () => {
+    const names = Array.from({ length: 40 }, (_, i) => `S${i}`);
+    const properties = Object.fromEntries(names.map((n) => [n, { $ref: `#/components/schemas/${n}` }]));
+    const schemas = Object.fromEntries(names.map((n) => [n, { type: 'object', properties }]));
+    const content = { 'application/json': { schema: { $ref: '#/components/schemas/S0' } } };
+    const before = performance.now();
+    const heavy = parseSpec(spec({ paths: { '/a': { post: { requestBody: { content }, responses: { 200: { content } } } } }, components: { schemas } }), 'i');
+    expect(performance.now() - before).toBeLessThan(1000);
+    expect(heavy.operations[0].replies[0].fields.length).toBeLessThanOrEqual(400);
+  });
+
+  it('describes a list that contains itself', () => {
+    const schemas = { V: { type: 'array', items: { $ref: '#/components/schemas/V' } }, O: { type: 'object', properties: { v: { $ref: '#/components/schemas/V' } } } };
+    const responses = { 200: { content: { 'application/json': { schema: { $ref: '#/components/schemas/O' } } } } };
+    expect(parseSpec(spec({ paths: { '/a': { get: { responses } } }, components: { schemas } }), 'i').operations[0].replies[0].fields[0].type).toMatch(/^list of/);
+  });
+
   it('drops server addresses that are not web addresses', () => {
     const servers = ['javascript:alert(1)', '//evil.example', 'file:///etc', 'https://ok.example'].map((url) => ({ url }));
     expect(parseSpec(spec({ servers }), 'i').servers).toEqual(['https://ok.example']);
@@ -51,6 +68,13 @@ describe('building a request', () => {
   it('encodes values so they cannot change the path or query', () => {
     expect(buildRequest(op('GET', '/pages/{id}'), 'https://x.example/api/', { 'path id': '../a?b#c' }, '').url).toBe('https://x.example/api/pages/..%2Fa%3Fb%23c');
     expect(buildRequest(op('GET', '/search'), '', { 'query q': 'a&b=c' }, '').url).toBe('/search?q=a%26b%3Dc');
+  });
+
+  it('copes with text that is not valid Unicode, and with replacement patterns', () => {
+    const url = (v: string) => buildRequest(op('GET', '/pages/{id}'), '', { 'path id': v }, '').url;
+    expect(url('\ud800')).toBe('/pages/%EF%BF%BD');
+    expect(url('$&')).toBe('/pages/%24%26');
+    expect(url('😀')).toBe('/pages/%F0%9F%98%80');
   });
 
   it('asks for missing values and valid JSON', () => {

@@ -2,8 +2,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { blocks, templates } from '../src/web/blocks';
 import { edgesOf, layout, linkTitles } from '../src/web/graph';
-import { Markdown, safeHref } from '../src/web/markdown';
-import { pages, teams } from '../src/web/sample';
+import { headings, Markdown, safeHref } from '../src/web/markdown';
+import { pages, teams, type Page, type Role, type Visibility } from '../src/web/sample';
+import { canEdit, canRead, parseRoute } from '../src/web/state';
 
 const render = (body: string) =>
   renderToStaticMarkup(<Markdown body={body} link={(t, label, key) => <a key={key} href={`#${t}`}>{label}</a>} embed={(kind, value) => <i>{kind}: {value}</i>} />);
@@ -44,6 +45,75 @@ describe('page blocks', () => {
   it('has templates and blocks that render', () => {
     for (const t of templates) expect(() => render(t.body)).not.toThrow();
     for (const b of blocks) expect(render(b.before + b.sample + (b.after ?? '')), b.name).toContain(b.sample.split(' ')[0]);
+  });
+});
+
+describe('tables', () => {
+  it.each(['|', '||', '| |', '|---|', '|---|---|\n| a | b |', '| a |\n|---|', '| a | b |\n| c |'])('copes with %j', (body) => {
+    expect(() => render(body)).not.toThrow();
+  });
+
+  it('keeps every row that is not the line under the headings', () => {
+    const html = render('| A | B |\n|---|:-:|\n| - | - |');
+    expect(html).toContain('<th scope="col">A</th>');
+    expect(html).toContain('<td>-</td><td>-</td>');
+    expect(html).not.toContain('---');
+  });
+
+  it('keeps a pipe that is escaped or inside code', () => {
+    expect(render('| a \\| b | `x|y` |')).toContain('<th scope="col">a | b</th><th scope="col"><code>x|y</code></th>');
+  });
+});
+
+describe('headings and expandable blocks', () => {
+  it('gives repeated and non-Latin headings their own IDs, matching the contents list', () => {
+    const body = '## Steps\n\n## Steps\n\n## Ελληνικά\n\n## 日本語\n\n:::details More\n## Steps\n:::';
+    const ids = [...render(body).matchAll(/<h2 id="([^"]+)"/g)].map((m) => m[1]);
+    expect(new Set(ids).size).toBe(5);
+    expect(headings(body).map((h) => h.id)).toEqual(ids.slice(0, 4));
+  });
+
+  it('nests blocks, and stops at a sensible depth', () => {
+    const html = render(':::details One\n:::details Two\ninside\n:::\nafter\n:::\nend');
+    expect(html).toContain('<summary>Two</summary><div><p>inside</p></div></details><p>after</p></div></details><p>end</p>');
+    expect(() => render(':::details x\n'.repeat(3000))).not.toThrow();
+  });
+});
+
+describe('who can read a page', () => {
+  const page = (visibility: Visibility, shares?: string[]): Page => ({ id: 'x', team: 't', title: 'X', visibility, author: 'Author', updated: '', body: '', shares });
+  const cases: [Visibility, Role, boolean][] = [
+    ['public', 'none', true], ['company', 'none', true], ['team', 'none', false], ['private', 'none', false],
+    ['team', 'viewer', true], ['team', 'editor', true], ['team', 'owner', true],
+    ['private', 'viewer', false], ['private', 'editor', false], ['private', 'owner', false],
+  ];
+  it.each(cases)('%s page, role %s: %s', (visibility, role, allowed) => expect(canRead(page(visibility), role, 'Someone')).toBe(allowed));
+
+  it('lets in the author of a private page and people it is shared with, and nobody else', () => {
+    expect(canRead(page('private'), 'editor', 'Author')).toBe(true);
+    expect(canRead(page('private', ['Someone']), 'none', 'Someone')).toBe(true);
+    expect(canRead(page('team', ['Someone']), 'none', 'Someone')).toBe(true);
+    expect(canRead(page('private', ['Someone']), 'owner', 'Other')).toBe(false);
+  });
+
+  it('does not let a reader from outside the team edit', () => {
+    const outside = teams.find((t) => t.role === 'none')!;
+    for (const level of ['public', 'company', 'team', 'private'] as const) expect(canEdit(page(level), outside)).toBe(false);
+  });
+
+  it('hides restricted sample pages of other teams, and shows the one shared by name', () => {
+    const seen = pages.filter((x) => canRead(x, teams.find((t) => t.id === x.team)!.role)).map((x) => x.id);
+    expect(seen).not.toContain('pay-review');
+    expect(seen).not.toContain('hiring-notes');
+    expect(seen).toContain('tooling-budget');
+  });
+});
+
+describe('addresses', () => {
+  it('sends unknown addresses to the not found page', () => {
+    expect(parseRoute('#zzz').view).toBe('missing');
+    expect(parseRoute('').view).toBe('home');
+    expect(parseRoute('#p-on-call')).toEqual({ view: 'page', id: 'on-call' });
   });
 });
 

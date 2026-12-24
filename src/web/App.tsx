@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { ApiView } from './ApiView';
+import { Boundary } from './Boundary';
 import { Avatar, Palette, TemplateDialog } from './dialogs';
 import { Icon } from './icons';
 import { me } from './sample';
-import { parseRoute, StoreProvider, useApp } from './state';
+import { focusSoon, HEADING, parseRoute, StoreProvider, useApp } from './state';
 import { DraftsView, EditView, GraphPage, HomeView, PageView, SiteView } from './views';
 
 function useRoute() {
@@ -40,13 +41,20 @@ function Shell() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (!document.querySelector('dialog[open]:not(.palette)')) setFind((open) => (open === undefined ? '' : undefined)); }
-      if (e.key === 'Escape') setMenu(false);
+      if (e.key === 'Escape' && menu) { setMenu(false); focusSoon('.topbar button', true); }
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [setFind]);
-  useEffect(() => { setMenu(false); }, [route]);
-  const name = page?.title ?? site?.name ?? operation?.summary ?? { home: 'Home', graph: 'Graph', drafts: 'Drafts', api: 'API', operation: 'Not found', site: 'Not found', page: 'Not found', edit: 'Not found' }[route.view];
+  }, [setFind, menu]);
+  const first = useRef(route);
+  useEffect(() => { setMenu(false); if (first.current !== route) focusSoon(HEADING); }, [route]);
+  useEffect(() => {
+    const wide = matchMedia('(min-width: 821px)'), close = () => setMenu(false);
+    wide.addEventListener('change', close);
+    return () => wide.removeEventListener('change', close);
+  }, []);
+  const mine = app.teams.filter((t) => t.role !== 'none'), others = app.teams.filter((t) => t.role === 'none');
+  const name = page?.title ?? site?.name ?? operation?.summary ?? { home: 'Home', graph: 'Graph', drafts: 'Drafts', api: 'API', operation: 'Not found', missing: 'Not found', site: 'Not found', page: 'Not found', edit: 'Not found' }[route.view];
   useEffect(() => { document.title = `${name} | Super Stack`; }, [name]);
 
   const nav = (hash: string, label: string, icon: 'home' | 'graph' | 'drafts' | 'api', count?: number) => (
@@ -68,20 +76,23 @@ function Shell() {
           {nav('#home', 'Home', 'home')}{nav('#graph', 'Graph', 'graph')}{nav('#api', 'API', 'api')}{nav('#drafts', 'Drafts', 'drafts', app.drafts.length)}
         </nav>
         <nav aria-label="Team sites" className="sites">
-          <h2>Sites</h2>
-          {app.teams.map((t) => (
-            <div key={t.id}>
-              <a href={`#d-${t.id}`} aria-current={route.view === 'site' && route.id === t.id ? 'page' : undefined}><i style={{ background: t.color }} />{t.name}</a>
-              {t.id === siteId && (
-                <ul>{app.published.filter((x) => x.team === t.id).map((x) => <li key={x.id}><a href={`#p-${x.id}`} aria-current={page?.id === x.id ? 'page' : undefined}><span>{x.title}</span>{x.visibility === 'private' && <Icon name="private" size={13} />}</a></li>)}</ul>
-              )}
-            </div>
-          ))}
+          {([['Your teams', mine], ['Other teams', others]] as const).map(([heading, list]) => !!list.length && <section key={heading}>
+            <h2>{heading}</h2>
+            {list.map((t) => (
+              <div key={t.id}>
+                <a href={`#d-${t.id}`} aria-current={route.view === 'site' && route.id === t.id ? 'page' : undefined}><i style={{ background: t.color }} />{t.name}</a>
+                {t.id === siteId && (
+                  <ul>{app.published.filter((x) => x.team === t.id).map((x) => <li key={x.id}><a href={`#p-${x.id}`} aria-current={page?.id === x.id ? 'page' : undefined}><span>{x.title}</span>{x.visibility === 'private' && <Icon name="private" size={13} />}</a></li>)}</ul>
+                )}
+              </div>
+            ))}
+          </section>)}
         </nav>
         <footer><Avatar name={me} /><span>{me}</span><button className="icon-button" aria-label="Switch between light and dark" onClick={toggleTheme}><Icon name="theme" /></button></footer>
       </aside>
-      <main id="main" tabIndex={-1}>
+      <main id="main" tabIndex={-1} inert={menu}>
         <div className="view" key={operation || route.view === 'api' ? 'api' : `${route.view}-${'id' in route ? route.id : ''}`}>
+          <Boundary reset={route} fallback={<div className="blank"><h1>This page could not be shown</h1><p>Your other pages and drafts are safe.</p><a className="button" href="#home">Go to home</a></div>}>
           {route.view === 'home' && <HomeView onSearch={() => setFind('')} />}
           {route.view === 'graph' && <GraphPage />}
           {route.view === 'drafts' && <DraftsView />}
@@ -89,12 +100,13 @@ function Shell() {
           {route.view === 'site' && site && <SiteView team={site} />}
           {route.view === 'page' && page && <PageView page={page} />}
           {route.view === 'edit' && page && <EditView page={page} />}
-          {(route.view === 'site' ? !site : 'id' in route && !page && !operation) && <div className="blank"><h1>Page not found</h1><p>It may have moved, or you may not have access.</p><a className="button" href="#home">Go to home</a></div>}
+          {(route.view === 'missing' || (route.view === 'site' ? !site : 'id' in route && !page && !operation)) && <div className="blank"><h1>Page not found</h1><p>It may have moved, or you may not have access.</p><a className="button" href="#home">Go to home</a></div>}
+          </Boundary>
         </div>
       </main>
       {creating && <TemplateDialog initial={creating} onClose={() => setCreating(undefined)} />}
       {find !== undefined && <Palette initial={find} onClose={closePalette} onTheme={toggleTheme} />}
-      <div className="toast" role="status" data-show={!!app.toast}>{app.toast}</div>
+      <div className="toast" role="status" data-show={!!app.toast}>{app.toast?.text}{app.toast?.undo && <button onClick={app.toast.undo}>Undo</button>}</div>
     </div>
   );
 }
