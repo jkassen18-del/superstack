@@ -9,11 +9,11 @@ import { useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { blocks, matching, type Block } from './blocks';
 import { kinds } from './chart';
-import { beside, holder, insert, kindAt, keys, linkAt, removeHolder, rules, tableAt, tableEdits, TEXT, turn, type Kind } from './commands';
+import { beside, holder, insert, kindAt, keys, linkAt, outside, removeHolder, rules, tableAt, tableEdits, TEXT, turn, type Kind } from './commands';
 import { closedOff, schema, toDoc, write, writeNode } from './doc';
 import { COLOURS, safeHref } from './inline';
 import { Menu, step } from './Menu';
-import { fromHtml, fromText, sliceFor } from './paste';
+import { fromHtml, fromText, plainOf, rebuilt, sliceFor, tooBig } from './paste';
 
 const N = schema.nodes, M = schema.marks;
 
@@ -104,6 +104,7 @@ export function VisualEditor({ body, onChange, preview, titles }: { body: string
   const [, draw] = useReducer((n: number) => n + 1, 0);
   const [menu, setMenu] = useState<Open>();
   const [linking, setLinking] = useState(false);
+  const [fault, setFault] = useState(false);
   const live = useRef({ onChange, menu, found: [] as Choice[], pick: (_: Choice) => {} });
 
   const found: Choice[] = !menu ? [] : menu.kind === 'block' ? matching(menu.query).map((b) => ({ name: b.name, about: b.about, block: b }))
@@ -118,14 +119,16 @@ export function VisualEditor({ body, onChange, preview, titles }: { body: string
     }
     v.focus();
   };
+  /** Where a menu opens: under the text, or above it near the bottom. */
+  const place = (v: EditorView, pos: number) => {
+    const at = v.coordsAtPos(pos), el = box.current!, area = el.getBoundingClientRect(), top = at.top - area.top, under = at.bottom - area.top + 6;
+    const y = under + 250 <= area.height || top < area.height - under ? Math.min(under, Math.max(4, area.height - 60)) : Math.max(4, top - 256);
+    return { x: Math.max(8, Math.min(at.left - area.left, area.width - 290)), y: y + el.scrollTop };
+  };
   live.current = { onChange, menu, found, pick };
 
   useEffect(() => {
     const first = toDoc(body), shown = parts.current;
-    const place = (v: EditorView, pos: number) => {
-      const at = v.coordsAtPos(pos), area = box.current!.getBoundingClientRect();
-      return { x: Math.max(8, Math.min(at.left - area.left, area.width - 290)), y: at.bottom - area.top + 6 };
-    };
     /** Opens the menu for `/` at the start of a line, and for `[[` anywhere. */
     const look = (v: EditorView) => {
       const { $cursor } = v.state.selection as TextSelection;
@@ -146,11 +149,16 @@ export function VisualEditor({ body, onChange, preview, titles }: { body: string
       return true;
     };
     /** Content from outside, cleaned. Content copied in this editor keeps its own form. */
-    const read = (data: DataTransfer | null, target: Node, code: boolean): Slice | null => {
+    const read = (data: DataTransfer | null, target: Node, code: boolean, own: Slice): Slice | null => {
       const html = data?.getData('text/html') ?? '', plain = data?.getData('text/plain') ?? '';
       if (code) return plain ? new Slice(N.pre.create(null, schema.text(plain.replace(/\r\n?/g, '\n'))).content, 0, 0) : Slice.empty;
-      if (html.includes('data-pm-slice')) return null;
-      return sliceFor(target, html ? fromHtml(html) : fromText(plain));
+      const mine = html.includes('data-pm-slice'), nodes: readonly Node[] = mine ? own.content.content : html ? fromHtml(html) : fromText(plain);
+      if (tooBig(target, nodes)) {
+        const tr = v.state.tr.deleteSelection(), at = tr.mapping.map(outside(v.state));
+        v.dispatch(tr.insert(at, nodes).setSelection(TextSelection.near(tr.doc.resolve(at), 1)).scrollIntoView().setMeta('paste', true));
+        return Slice.empty;
+      }
+      return mine ? null : sliceFor(target, [...nodes]);
     };
     const v: EditorView = view.current = new EditorView(box.current!.querySelector<HTMLElement>('.surface')!, {
       state: EditorState.create({
@@ -166,7 +174,12 @@ export function VisualEditor({ body, onChange, preview, titles }: { body: string
       dispatchTransaction(tr) {
         const { state, transactions } = v.state.applyTransaction(tr);
         v.updateState(state);
-        if (transactions.some((t) => t.docChanged)) live.current.onChange(state.doc.eq(first) ? body : write(state.doc));
+        if (transactions.some((t) => t.docChanged)) {
+          let text: string | undefined;
+          try { text = state.doc.eq(first) ? body : write(state.doc); } catch { /* Said below: silence would look like saving. */ }
+          setFault(text === undefined);
+          if (text !== undefined) live.current.onChange(text);
+        }
         if (tr.docChanged || tr.selectionSet) look(v);
         if (tr.selectionSet && !tr.docChanged) setLinking(false);
         draw();
@@ -192,17 +205,20 @@ export function VisualEditor({ body, onChange, preview, titles }: { body: string
           return true;
         },
       },
-      handlePaste(_, e) {
-        const { $from, $to } = v.state.selection, slice = read(e.clipboardData, $from.parent, $from.parent.type === N.pre && $from.sameParent($to));
+      transformPasted: (slice) => new Slice(rebuilt(slice.content), slice.openStart, slice.openEnd),
+      clipboardTextSerializer: (slice) => plainOf(slice.content),
+      handlePaste(_, e, own) {
+        const { $from, $to } = v.state.selection, slice = read(e.clipboardData, $from.parent, $from.parent.type === N.pre && $from.sameParent($to), own);
         return slice ? put(v, slice) : false;
       },
-      handleDrop(_, e, __, moved) {
+      handleDrop(_, e, own, moved) {
         if (moved) return false;
         const at = v.posAtCoords({ left: e.clientX, top: e.clientY });
         if (!at || e.dataTransfer?.files.length) return true;
-        const $at = v.state.doc.resolve(at.pos), slice = read(e.dataTransfer, $at.parent, $at.parent.type === N.pre);
-        if (!slice) return false;
+        const $at = v.state.doc.resolve(at.pos);
         v.dispatch(v.state.tr.setSelection(TextSelection.near($at)));
+        const slice = read(e.dataTransfer, $at.parent, $at.parent.type === N.pre, own);
+        if (!slice) return false;
         return put(v, slice);
       },
     });
@@ -219,9 +235,9 @@ export function VisualEditor({ body, onChange, preview, titles }: { body: string
   const button = (name: string, on: boolean, act: () => void, title?: string) => <button title={title} aria-pressed={on} onMouseDown={(e) => e.preventDefault()} onClick={act}>{name}</button>;
   const plain = (name: string, act: () => void) => <button onMouseDown={(e) => e.preventDefault()} onClick={act}>{name}</button>;
   const openMenu = () => {
-    const at = v!.coordsAtPos(v!.state.selection.from), area = box.current!.getBoundingClientRect();
     v!.focus();
-    setMenu({ kind: 'block', query: '', at: 0, x: Math.max(8, Math.min(at.left - area.left, area.width - 290)), y: Math.max(8, Math.min(at.bottom - area.top + 6, area.height - 200)) });
+    v!.dispatch(v!.state.tr.scrollIntoView());
+    setMenu({ kind: 'block', query: '', at: 0, ...place(v!, v!.state.selection.from) });
   };
 
   const link = state && linkAt(state), held = state && holder(state), chosen = state?.selection instanceof NodeSelection ? state.selection.node : null;
@@ -270,6 +286,7 @@ export function VisualEditor({ body, onChange, preview, titles }: { body: string
             <label><span>Page</span><select value={chosen.attrs.title} onChange={(e) => change({ title: e.target.value })}>{[...new Set([chosen.attrs.title, ...titles])].map((t) => <option key={t}>{t}</option>)}</select></label>
             <label><span>Text shown</span><input value={chosen.attrs.label} placeholder={chosen.attrs.title} onChange={(e) => change({ label: e.target.value })} /></label>
           </> : held ? <>
+            {held.node.type === N.pre && <label><span>Language</span><input value={held.node.attrs.info} onChange={(e) => { const now = view.current!; now.dispatch(now.state.tr.setNodeAttribute(held.pos, 'info', e.target.value)); }} /></label>}
             {state && tableAt(state) && <>{plain('Add row', run(tableEdits.rowBelow))}{plain('Add column', run(tableEdits.columnRight))}{plain('Delete row', run(tableEdits.deleteRow))}{plain('Delete column', run(tableEdits.deleteColumn))}</>}
             {plain('Text above', run(beside(-1)))}{plain('Text below', run(beside(1)))}{plain('Delete block', run(removeHolder))}
           </> : block?.type === N.quote ? (
@@ -277,7 +294,8 @@ export function VisualEditor({ body, onChange, preview, titles }: { body: string
           ) : item ? button('Done', item.parent.attrs.done, run((s, go) => { go?.(s.tr.setNodeAttribute(s.selection.$from.before(), 'done', !s.selection.$from.parent.attrs.done)); return true; }))
           : <span className="hint">Type / for blocks and [[ to link a page</span>}
       </div>
-      <div className="area" ref={box} onScroll={() => setMenu(undefined)}>
+      {fault && <p className="fault" role="alert">Your last changes are not being kept. Copy your text, then undo the last change or choose Markdown.</p>}
+      <div className="area" ref={box}>
         <div className="surface" onMouseDown={(e) => { if (e.target === e.currentTarget && v) { e.preventDefault(); v.dispatch(v.state.tr.setSelection(TextSelection.atEnd(v.state.doc))); v.focus(); } }} />
         {menu && <Menu label={menu.kind === 'page' ? 'Link a page' : 'Insert a block'} found={found} at={menu.at} x={menu.x} y={menu.y} pick={pick} />}
       </div>

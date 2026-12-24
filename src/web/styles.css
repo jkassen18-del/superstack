@@ -510,8 +510,9 @@ h1, h2, .site-cards h3, .page-list strong, .crumbs span { overflow-wrap: anywher
 .modes { display: flex; padding: 2px; border: 1px solid var(--line); border-radius: 8px; }
 .modes button { min-height: 28px; padding: 0 10px; border-radius: 6px; color: var(--soft); font-weight: 500; }
 .modes button[aria-pressed='true'] { background: var(--hover); color: var(--ink); }
-.editor[data-mode='visual'] .panes { grid-template-columns: minmax(0, 1fr); }
-.editor[data-mode='visual'] .write { display: flex; border: 0; }
+.editor[data-mode='visual'] .panes { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.editor[data-mode='visual'] .write { display: flex; min-height: 0; border: 0; }
+.fault { padding: 10px 16px; border-bottom: 1px solid var(--line); font-weight: 500; }
 .editor[data-mode='visual'] #title { width: 100%; max-width: 776px; margin-inline: auto; }
 .visual { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .visual > .tools { justify-content: safe center; }

@@ -35,7 +35,7 @@ export const schema = new Schema({
     },
     pre: {
       group: 'block', content: 'text*', marks: '', code: true, defining: true, attrs: { ...kept, info: { default: '' } },
-      parseDOM: [{ tag: 'pre', preserveWhitespace: 'full' }], toDOM: () => ['pre', ['code', 0]],
+      parseDOM: [{ tag: 'pre', preserveWhitespace: 'full', getAttrs: (el) => ({ info: words(el, 'info') }) }], toDOM: (n) => ['pre', n.attrs.info ? { 'data-info': n.attrs.info } : {}, ['code', 0]],
     },
     table: { group: 'block', content: 'head row*', isolating: true, attrs: kept, parseDOM: [{ tag: 'table' }], toDOM: () => ['div', { class: 'table' }, ['table', ['tbody', 0]]] },
     head: { content: 'title+', parseDOM: [{ tag: 'tr[data-head]' }], toDOM: () => ['tr', { 'data-head': '' }, 0] },
@@ -110,12 +110,22 @@ export function toPieces(node: Node): Piece[] {
   return out;
 }
 
-export function tableOf(rows: string[][], attrs?: object): Node {
-  const wide = Math.max(1, ...rows.map((r) => r.length));
+/** Short rows are filled up to the widest one, so a small text could become millions of cells. Larger tables are changed in Markdown. */
+export const MAX_CELLS = 4000;
+const MAX_PAGE_CELLS = 20_000;
+export const widest = (rows: { length: number }[]) => rows.reduce((n, r) => Math.max(n, r.length), 0);
+function tableOf(rows: string[][], attrs?: object): Node {
+  const wide = Math.max(1, widest(rows));
   const line = (r: string[], head: boolean) => (head ? N.head : N.row).create(null, Array.from({ length: wide }, (_, i) => (head ? N.title : N.cell).create(null, toInline(r[i] ?? ''))));
   return N.table.create(attrs, rows.map((r, i) => line(r, i === 0)));
 }
-function nodeOf(b: Block, attrs: object, lines: string[]): Node {
+function nodeOf(b: Block, attrs: object, lines: string[], room: { cells: number }): Node {
+  const raw = () => N.raw.create({ ...attrs, text: lines.slice(b.from, b.to).join('\n') });
+  if (b.type === 'table' || b.type === 'chart') {
+    const size = b.rows.length * widest(b.rows);
+    if (size > MAX_CELLS || size > room.cells) return raw();
+    room.cells -= size;
+  }
   switch (b.type) {
     case 'heading': return N.heading.create({ ...attrs, level: b.level }, toInline(b.text));
     case 'quote': return N.quote.create({ ...attrs, kind: b.kind ?? null }, toInline(b.text));
@@ -128,25 +138,25 @@ function nodeOf(b: Block, attrs: object, lines: string[]): Node {
       return N.chart.create({ ...attrs, kind, title: title.join(' ') }, tableOf(b.rows.length ? b.rows : [['', '']]));
     }
     case 'details': return b.text === undefined
-      ? N.details.create({ ...attrs, summary: b.summary }, b.blocks.length ? nodesOf(b.blocks, lines, b.from + 1) : N.paragraph.create())
-      : N.raw.create({ ...attrs, text: lines.slice(b.from, b.to).join('\n') });
+      ? N.details.create({ ...attrs, summary: b.summary }, b.blocks.length ? nodesOf(b.blocks, lines, b.from + 1, room) : N.paragraph.create())
+      : raw();
     case 'diagram': return N.diagram.create({ ...attrs, title: b.title, text: b.text });
     case 'embed': return N.embed.create({ ...attrs, kind: b.kind, value: b.value.trim() });
     default: return N.paragraph.create(attrs, toInline(b.text));
   }
 }
-function nodesOf(blocks: Block[], lines: string[], from: number): Node[] {
+function nodesOf(blocks: Block[], lines: string[], from: number, room: { cells: number }): Node[] {
   return blocks.flatMap((b, i) => {
     const gap = b.from - (i ? blocks[i - 1].to : from);
     const src = b.closed === false ? null : lines.slice(b.from, b.to).join('\n');
     // Two blank lines or more are room to write in, as in a template.
-    return gap > 1 && i ? [N.paragraph.create({ src: '' }), nodeOf(b, { src, gap: gap - 2 }, lines)] : [nodeOf(b, { src, gap }, lines)];
+    return gap > 1 && i ? [N.paragraph.create({ src: '' }), nodeOf(b, { src, gap: gap - 2 }, lines, room)] : [nodeOf(b, { src, gap }, lines, room)];
   });
 }
 /** Markdown as editor blocks. */
 export function toNodes(markdown: string): Node[] {
   const lines = markdown.split('\n');
-  return nodesOf(parse(markdown), lines, 0);
+  return nodesOf(parse(markdown), lines, 0, { cells: MAX_PAGE_CELLS });
 }
 /** Blocks with nowhere to type after them. */
 export const closedOff = (n: Node) => [N.table, N.chart, N.details, N.pre, N.diagram, N.embed, N.raw].includes(n.type);
@@ -161,19 +171,22 @@ function same(a: Node, b: Node): boolean {
   if (a.type !== b.type || Object.keys(a.attrs).some((k) => k !== 'src' && k !== 'gap' && a.attrs[k] !== b.attrs[k])) return false;
   if (a.type === N.pre) return a.textContent === b.textContent;
   if (a.inlineContent) return Fragment.from(a.content).eq(b.content) || sameInline(toPieces(a), toPieces(b));
-  if (a.childCount !== b.childCount) return false;
-  for (let i = 0; i < a.childCount; i++) if (!same(a.child(i), b.child(i))) return false;
+  // An expandable block always ends with a line to type on. Left empty, it is not a change.
+  const count = (n: Node) => n.childCount - (n.type === N.details && n.childCount > 1 && n.lastChild!.type === N.paragraph && !n.lastChild!.content.size ? 1 : 0);
+  if (count(a) !== count(b)) return false;
+  for (let i = 0; i < count(a); i++) if (!same(a.child(i), b.child(i))) return false;
   return true;
 }
 
 const line = (value: string) => value.replace(/[\r\n]+/g, ' ').trim();
-const cells = (row: Node) => { const out: string[] = []; row.forEach((c) => { out.push(writeInline(toPieces(c)).replaceAll('|', '\\|').trim()); }); return out; };
+const cells = (row: Node) => { const out: string[] = []; row.forEach((c) => { out.push(writeInline(toPieces(c), true).replaceAll('|', '\\|').trim()); }); return out; };
 function writeTable(table: Node): string {
   const rows: string[][] = [];
   table.forEach((r) => { rows.push(cells(r)); });
-  const wide = Math.max(...rows.map((r) => r.length));
-  const row = (r: string[]) => `| ${Array.from({ length: wide }, (_, i) => r[i] ?? '').join(' | ')} |`;
-  return [row(rows[0]), `|${'---|'.repeat(wide)}`, ...rows.slice(1).map(row)].join('\n');
+  const wide = widest(rows), fill = wide * rows.length <= MAX_CELLS;
+  const row = (r: string[]) => `| ${(fill ? Array.from({ length: wide }, (_, i) => r[i] ?? '') : r).join(' | ')} |`;
+  // Headings made only of dashes would look like the line under the headings.
+  return [row(rows[0]).replace(/^\| (?=[-:| ]+$)([^-]*)-/, '| $1\\-'), `|${'---|'.repeat(wide)}`, ...rows.slice(1).map(row)].join('\n');
 }
 /** Text that would start another kind of block gets a backslash in front. */
 function guard(prefix: string, given: string, type: Block['type']): string {
@@ -212,7 +225,12 @@ function fresh(n: Node, depth: number): string {
     }
     case N.embed: return `@[${n.attrs.kind}](${line(n.attrs.value) || ' '})`;
     case N.raw: return n.attrs.text;
-    default: { const words = inside(); return words.trim() ? guard('', words, 'paragraph') : ''; }
+    default: {
+      let words = inside();
+      // Code that needs three backticks would open a code block here, so its words stay as plain text.
+      if (/^\s*`{3}/.test(words)) words = writeInline(toPieces(n).map((p) => (p.type === 'code' ? { ...p, type: 'text' } : p)), true);
+      return words.trim() ? guard('', words, 'paragraph') : '';
+    }
   }
 }
 /** Blocks never change in place, so one that was written before is not written again. */
@@ -248,6 +266,12 @@ function join(parent: Node, depth: number): string {
   });
   return out;
 }
-export const write = (doc: Node): string => join(doc, 0).replace(/(\n[ \t]*)+$/, '');
+export function write(doc: Node): string {
+  const out = join(doc, 0);
+  // Drops empty lines at the end. A pattern would take far longer on thousands of them.
+  let end = out.length;
+  for (let i = end; i > 0;) { const c = out[--i]; if (c === '\n') end = i; else if (c !== ' ' && c !== '\t') break; }
+  return out.slice(0, end);
+}
 /** One block or cell on its own, for previews. */
 export const writeNode = (n: Node): string => writeBlock(n, 0).out;

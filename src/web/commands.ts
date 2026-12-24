@@ -1,4 +1,4 @@
-import { chainCommands } from 'prosemirror-commands';
+import { baseKeymap, chainCommands } from 'prosemirror-commands';
 import { InputRule } from 'prosemirror-inputrules';
 import type { Fragment, MarkType, Node, NodeType, ResolvedPos } from 'prosemirror-model';
 import { NodeSelection, TextSelection, type Command, type EditorState, type Transaction } from 'prosemirror-state';
@@ -63,7 +63,7 @@ export const turn = (to: Kind, toggle = true): Command => (state, dispatch) => {
   }
   if (dispatch) {
     const tr = state.tr.replaceWith(start, stop, nodes);
-    const move = (p: number) => { const e = entries.filter((x) => x.at <= p).at(-1) ?? entries[0]; return places.get(e.at)! + Math.min(p - e.at, e.content.size); };
+    const move = (p: number) => { const e = entries.filter((x) => x.at <= p).at(-1) ?? entries[0]; return places.get(e.at)! + Math.max(0, Math.min(p - e.at, e.content.size)); };
     dispatch(tr.setSelection(TextSelection.between(tr.doc.resolve(move(from)), tr.doc.resolve(move(end)))).scrollIntoView());
   }
   return true;
@@ -168,6 +168,12 @@ export const beside = (side: 1 | -1): Command => (state, dispatch) => {
   dispatch?.(into(state.tr.insert(pos, N.paragraph.create()), pos + 1));
   return true;
 };
+/** The place after the list or table that holds the selection, for blocks that cannot go inside. */
+export function outside(state: EditorState): number {
+  const { $to } = state.selection;
+  for (let d = $to.depth; d > 0; d--) if ([N.list, N.table].includes($to.node(d).type)) return $to.after($to.node(d - 1).type === N.chart ? d - 1 : d);
+  return $to.pos;
+}
 /** The block with its own controls that holds the selection, such as a table or a chart. */
 export function holder(state: EditorState): { node: Node; pos: number } | null {
   const { $from } = state.selection;
@@ -190,7 +196,18 @@ export function insert(state: EditorState, block: Block, from?: number): Transac
   const nodes = toNodes(block.before + block.sample + (block.after ?? '')).map((n) => n.type.create({ ...n.attrs, gap: 1 }, n.content)), node = nodes[0];
   if (node.type === N.paragraph) {
     if (tr.selection.$from.parent.type === N.pre) return tr.insertText(block.sample);
-    const at = tr.selection.from, only = node.firstChild!;
+    const { $from, $to, empty } = tr.selection, only = node.firstChild!;
+    if (!empty && from === undefined) {
+      if (only.isText && $from.parent.inlineContent) return tr.addMark($from.pos, $to.pos, only.marks[0]).scrollIntoView();
+      const words = $from.sameParent($to) && $from.parent.inlineContent ? tr.doc.textBetween($from.pos, $to.pos, ' ', (n) => n.attrs.label || n.attrs.title || '').trim() : '';
+      if (words) {
+        // The chosen words become the label, so they are not lost.
+        tr.replaceWith($from.pos, $to.pos, only.type.create(only.type === N.page ? { title: words } : { ...only.attrs, label: words }));
+        return tr.setSelection(NodeSelection.create(tr.doc, $from.pos)).scrollIntoView();
+      }
+      tr.setSelection(TextSelection.near($to, -1));
+    }
+    const at = tr.selection.from;
     tr.replaceWith(at, tr.selection.to, node.content);
     return tr.setSelection(only.isText ? TextSelection.create(tr.doc, at, at + only.nodeSize) : NodeSelection.create(tr.doc, at)).setStoredMarks([]).scrollIntoView();
   }
@@ -254,5 +271,5 @@ export const rules = [
   wraps(/(^|[^*])(?=(\*\*))\*\*([^*\s](?:[^*]*[^*\s])?)\*\*$/, M.strong), wraps(/(^|[^*])(?=(\*))\*([^*\s](?:[^*]*[^*\s])?)\*$/, M.em), wraps(/(^|[^`])(?=(`))`([^`]+)`$/, M.code),
 ];
 export const keys: Record<string, Command> = {
-  Enter: chainCommands(down, leave), Backspace: back, 'Mod-Enter': beside(1), Tab: cell(1), 'Shift-Tab': cell(-1),
+  Enter: chainCommands(down, leave), 'Shift-Enter': chainCommands(down, leave, baseKeymap.Enter), Backspace: back, 'Mod-Enter': beside(1), Tab: cell(1), 'Shift-Tab': cell(-1),
 };
