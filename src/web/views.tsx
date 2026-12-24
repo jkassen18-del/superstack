@@ -10,6 +10,7 @@ import { Icon, type IconName } from './icons';
 import { headings, Markdown, type LinkRenderer } from './markdown';
 import type { Page, Team, Visibility } from './sample';
 import { canEdit, canPublish, go, useApp, writes } from './state';
+import { MainButton } from './MainButton';
 
 const tone = (color: string) => ({ '--team': color }) as CSSProperties;
 const lead = (page: Page) => (page.body.split('\n').find((l) => /^[A-Z]/.test(l)) ?? '').replace(/\[\[([^\]|]+\|)?([^\]]+)\]\]/g, '$2').replace(/\{status:[^}]*\}|[*`]/g, '');
@@ -96,8 +97,9 @@ export function SiteView({ team, section }: { team: Team; section?: 'api' }) {
           {(['overview', 'pages', 'api', 'graph'] as const).filter((t) => t !== 'api' || apis.length).map((t) => <button key={t} aria-pressed={tab === t} onClick={() => open(t)}>{{ overview: 'Overview', pages: 'All pages', api: 'APIs', graph: 'Graph' }[t]}</button>)}
         </div>
         {team.role === 'owner' && <button className="button" onClick={() => setTheme(true)}><Icon name="palette" />Customise</button>}
-        {writes(team.role) && (tab === 'api' || !apis.length) && <button className={`button${tab === 'api' ? ' primary' : ''}`} onClick={() => setImporting(true)}><Icon name={tab === 'api' ? 'plus' : 'api'} />Add API</button>}
-        {writes(team.role) && tab !== 'api' && <button className="button primary" onClick={() => setCreating(team.id)}><Icon name="plus" />New page</button>}
+        {writes(team.role) && tab !== 'api' && !apis.length && <button className="button" onClick={() => setImporting(true)}><Icon name="api" />Add API</button>}
+        {writes(team.role) && tab === 'api' && <MainButton text="Add API" onClick={() => setImporting(true)} />}
+        {writes(team.role) && tab !== 'api' && <MainButton text="New page" onClick={() => setCreating(team.id)} />}
       </div>
       {team.role === 'none' && <p className="hint outside">You are not in {team.name}. You see only the pages and APIs this team has opened to everyone, or shared with you.</p>}
       {tab === 'overview' && (
@@ -187,9 +189,9 @@ export function PageView({ page }: { page: Page }) {
         {page.draftFrom && (
           <div className="draft-bar"><Icon name="private" /><p><strong>Private draft from {page.draftFrom}.</strong> Nobody else can see it until you publish.</p>
             <button className="button" onClick={() => { app.discard(page); go('#drafts'); }}>Discard</button>
-            <button className="button primary" disabled={!page.body.trim()} onClick={() => setOpen('publish')}>Publish</button></div>
+            <MainButton text="Publish" disabled={!page.body.trim()} onClick={() => setOpen('publish')} /></div>
         )}
-        {app.work[page.id] && editable && <div className="draft-bar"><Icon name="edit" /><p><strong>You have unpublished changes.</strong> Nobody else can see them.</p><button className="button" onClick={() => app.keep(page.id)}>Discard changes</button><a className="button primary" href={`#e-${page.id}`}>Continue</a></div>}
+        {app.work[page.id] && editable && <div className="draft-bar"><Icon name="edit" /><p><strong>You have unpublished changes.</strong> Nobody else can see them.</p><button className="button" onClick={() => app.keep(page.id)}>Discard changes</button><MainButton text="Continue" href={`#e-${page.id}`} /></div>}
         <h1>{page.title}</h1>
         <div className="byline"><Avatar name={page.author} /><span>{page.author}</span><time>{page.updated}</time><Level level={page.visibility} team={team.name} /></div>
         <Labels page={page} editable={editable} />
@@ -222,7 +224,7 @@ function PublishDialog({ page, team, body, title, onClose }: { page: Page; team:
   return (
     <Dialog title={`Publish “${title}”`} onClose={onClose}>
       <LevelPicker value={level} onChange={setLevel} team={team} author={page.author} />
-      <footer><button className="button" onClick={onClose}>Cancel</button><button className="button primary" onClick={() => { publish(page.id, body, title, level); notify('Published'); onClose(); go(`#p-${page.id}`); }}>Publish</button></footer>
+      <footer><button className="button" onClick={onClose}>Cancel</button><MainButton text="Publish" onClick={() => { publish(page.id, body, title, level); notify('Published'); onClose(); go(`#p-${page.id}`); }} /></footer>
     </Dialog>
   );
 }
@@ -291,7 +293,7 @@ export function EditView({ page }: { page: Page }) {
         {changed && !page.draftFrom && <button className="button" onClick={() => { update(page.title, page.body); app.notify('Changes discarded'); }}>Discard changes</button>}
         <span className="hint">{page.draftFrom ? 'Kept in your drafts' : changed ? 'Kept for you, not published' : 'No changes yet'}</span>
         <div className="toggle" role="group" aria-label="Editor view"><button aria-pressed={show === 'write'} onClick={() => setShow('write')}>Write</button><button aria-pressed={show === 'read'} onClick={() => setShow('read')}>Read</button></div>
-        {blocked ? <span className="hint">A {team.name} owner must publish public pages</span> : <button className="button primary" disabled={!title.trim() || !body.trim() || !changed && !page.draftFrom} onClick={() => setAsking(true)}>Publish</button>}
+        {blocked ? <span className="hint">A {team.name} owner must publish public pages</span> : <MainButton text="Publish" disabled={!title.trim() || !body.trim() || !changed && !page.draftFrom} onClick={() => setAsking(true)} />}
       </header>
       <div className="panes">
         <div className="write">

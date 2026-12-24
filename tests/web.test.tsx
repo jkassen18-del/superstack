@@ -8,6 +8,7 @@ import { pages, teams, type Page, type Role, type Visibility } from '../src/web/
 import { Endpoint } from '../src/web/ApiView';
 import { sampleSpec } from '../src/web/api-sample';
 import { canEdit, canRead, newApi, parseRoute, startApis, StoreProvider } from '../src/web/state';
+import { MainButton } from '../src/web/MainButton';
 import { SiteView } from '../src/web/views';
 
 const render = (body: string) =>
@@ -217,5 +218,13 @@ describe('sample content', () => {
       for (const title of linkTitles(page.body)) expect(titles, `${page.id}: ${title}`).toContain(title);
     }
     for (const team of teams) for (const item of team.news) expect(ids).toContain(item.page);
+  });
+});
+
+describe('main button', () => {
+  it('is a button or a link, and names itself once', () => {
+    const button = renderToStaticMarkup(<MainButton text="Publish" disabled />);
+    expect(button).toMatch(/^<button disabled="" class="button main"><span>Publish<\/span><span class="main-on" aria-hidden="true">Publish/);
+    expect(renderToStaticMarkup(<MainButton text="Continue" href="#e-x" />)).toMatch(/^<a href="#e-x" class="button main">/);
   });
 });

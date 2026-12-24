@@ -4,6 +4,7 @@ import { Icon } from './icons';
 import { buildRequest, MAX_SPEC, problems, snippets, type Field, type Operation, type Param, type Reply } from './openapi';
 import type { Team, Visibility } from './sample';
 import { canEdit, canPublish, go, levels, useApp, type TeamApi } from './state';
+import { MainButton } from './MainButton';
 
 const Method = ({ name }: { name: string }) => <span className="method" data-method={name}>{name}</span>;
 const keyOf = (q: Param) => `${q.in} ${q.name}`;
@@ -133,7 +134,7 @@ function OperationView({ op, home, server, servers, sent, onSend, onServer }: { 
             {op.body && <label className="line stack"><span>Body</span><textarea rows={Math.min(12, body.split('\n').length + 1)} value={body} spellCheck={false} onChange={(e) => setBody(e.target.value)} /></label>}
             <label className="line"><span>Show example</span><select value={status} onChange={(e) => setStatus(e.target.value)}>{op.replies.map((r) => <option key={r.status} value={r.status}>{r.status} {r.about.slice(0, 48)}</option>)}</select></label>
             {!!errors.length && <ul className="errors" role="alert">{errors.map((x) => <li key={x}>{x}</li>)}</ul>}
-            <button className="button primary" disabled={!chosen}>Get example response</button>
+            <MainButton text="Get example response" disabled={!chosen} />
             <p className="hint">Nothing leaves this page. Live requests are not connected yet.</p>
           </form>
         ) : (
@@ -171,7 +172,7 @@ export function ImportDialog({ team, onClose }: { team: Team; onClose: () => voi
       <label className="field">Or paste it here<textarea rows={8} value={text} spellCheck={false} placeholder='{ "openapi": "3.1.0", … }' onChange={(e) => { setText(e.target.value); setError(''); }} /></label>
       {error && <p className="errors" role="alert">{error}</p>}
       <p className="hint">Read in your browser and kept until you reload. References to other files are ignored.</p>
-      <footer><button className="button" onClick={onClose}>Cancel</button><button className="button primary" disabled={!text.trim()} onClick={() => load(text)}>Import</button></footer>
+      <footer><button className="button" onClick={onClose}>Cancel</button><MainButton text="Import" disabled={!text.trim()} onClick={() => load(text)} /></footer>
     </Dialog>
   );
 }

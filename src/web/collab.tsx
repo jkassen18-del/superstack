@@ -3,6 +3,7 @@ import { Avatar } from './dialogs';
 import { Icon } from './icons';
 import { me, type Comment, type Page } from './sample';
 import { focusSoon, useApp } from './state';
+import { MainButton } from './MainButton';
 
 export function Labels({ page, editable }: { page: Page; editable: boolean }) {
   const { changePage, setFind } = useApp();
@@ -32,7 +33,7 @@ function Write({ label, button, onSend, onCancel }: { label: string; button: str
   return (
     <form className="write-comment" onSubmit={(e) => { e.preventDefault(); if (text.trim()) { onSend(text.trim()); setText(''); if (!onCancel) e.currentTarget.querySelector('textarea')?.focus(); } }}>
       <textarea aria-label={label} placeholder={label} rows={2} maxLength={2000} value={text} autoFocus={!!onCancel} onChange={(e) => setText(e.target.value)} />
-      {(text || onCancel) && <div>{onCancel && <button type="button" className="button" onClick={onCancel}>Cancel</button>}<button className="button primary" disabled={!text.trim()}>{button}</button></div>}
+      {(text || onCancel) && <div>{onCancel && <button type="button" className="button" onClick={onCancel}>Cancel</button>}<MainButton text={button} disabled={!text.trim()} /></div>}
     </form>
   );
 }
@@ -80,8 +81,8 @@ export function Comments({ page }: { page: Page }) {
       <Write key={quote} label={quote ? 'Comment on this text' : 'Add a comment'} button="Comment" onCancel={quote ? () => setQuote(undefined) : undefined}
         onSend={(text) => { save([...list, { id: `c-${Date.now()}`, by: me, when: 'Just now', text, quote, replies: [] }]); setQuote(undefined); focusSoon('.comments > .write-comment textarea', true); }} />
       {page.visibility === 'public' && <p className="hint">Only signed-in people see comments. Public visitors do not.</p>}
-      {pick && <button className="button primary pick" style={{ left: pick.x, top: pick.y }} onPointerDown={(e) => e.preventDefault()}
-        onClick={() => { setQuote(pick.text); setPick(undefined); window.getSelection()?.removeAllRanges(); requestAnimationFrame(() => document.querySelector('.comments > .write-comment')?.scrollIntoView({ block: 'center' })); }}><Icon name="comment" />Comment</button>}
+      {pick && <MainButton text="Comment" className="pick" style={{ left: pick.x, top: pick.y }} onPointerDown={(e) => e.preventDefault()}
+        onClick={() => { setQuote(pick.text); setPick(undefined); window.getSelection()?.removeAllRanges(); requestAnimationFrame(() => document.querySelector('.comments > .write-comment')?.scrollIntoView({ block: 'center' })); }} />}
     </section>
   );
 }
