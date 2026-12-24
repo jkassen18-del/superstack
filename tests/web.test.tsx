@@ -1,0 +1,92 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { blocks, templates } from '../src/web/blocks';
+import { edgesOf, layout, linkTitles } from '../src/web/graph';
+import { Markdown, safeHref } from '../src/web/markdown';
+import { pages, teams } from '../src/web/sample';
+
+const render = (body: string) =>
+  renderToStaticMarkup(<Markdown body={body} link={(t, label, key) => <a key={key} href={`#${t}`}>{label}</a>} embed={(kind, value) => <i>{kind}: {value}</i>} />);
+
+describe('page rendering', () => {
+  it('shows HTML as text instead of running it', () => {
+    const html = render('<img src=x onerror=alert(1)>\n\n<script>alert(1)</script>');
+    expect(html).not.toMatch(/<img|<script/);
+    expect(html).toContain('&lt;script&gt;');
+  });
+
+  it.each(['javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'data:text/html,x', 'vbscript:x', '//evil.example', 'http://plain.example'])('drops the link target %s', (href) => {
+    expect(safeHref(href)).toBeUndefined();
+    expect(render(`[click](${href})`)).not.toContain('<a');
+  });
+
+  it('keeps safe links, wiki links and lists', () => {
+    expect(render('[site](https://example.com)')).toContain('href="https://example.com"');
+    expect(render('See [[On-call|the rota]]')).toContain('>the rota</a>');
+    expect(render('- [x] one\n- [ ] two')).toContain('data-done="true"');
+  });
+});
+
+describe('page blocks', () => {
+  it('draws status, panels, expand and API blocks', () => {
+    expect(render('{status:Done|green}')).toContain('data-color="green">Done<');
+    expect(render('> [!WARNING] Careful')).toContain('data-kind="warning"');
+    expect(render(':::details More\n- one\n:::')).toContain('<summary>More</summary><div><ul><li>one</li></ul></div>');
+    expect(render('@[api](GET /pages/{id})')).toContain('api: GET /pages/{id}');
+  });
+
+  it('keeps HTML inside blocks as text, and copes with an unclosed block', () => {
+    expect(render(':::details <img src=x>\n<script>1</script>')).not.toMatch(/<img|<script/);
+    expect(render('{status:<b>x</b>|red}')).not.toContain('<b>');
+    expect(render('{status:x|url(evil)}')).not.toContain('class="status"');
+  });
+
+  it('has templates and blocks that render', () => {
+    for (const t of templates) expect(() => render(t.body)).not.toThrow();
+    for (const b of blocks) expect(render(b.before + b.sample + (b.after ?? '')), b.name).toContain(b.sample.split(' ')[0]);
+  });
+});
+
+describe('links between pages', () => {
+  it('finds wiki links once each', () => {
+    expect(linkTitles('[[A]] then [[B|bee]] then [[A]]')).toEqual(['A', 'B']);
+  });
+
+  it('omits links to pages the viewer was not given', () => {
+    const visible = [{ id: 'a', title: 'A', body: '[[B]] [[Hidden]]' }, { id: 'b', title: 'B', body: '[[A]]' }];
+    expect(edgesOf(visible)).toEqual([{ from: 'a', to: 'b' }]);
+  });
+
+  it('lays the graph out the same way each time, inside its frame', () => {
+    const nodes = pages.map((page) => ({ id: page.id, group: page.team }));
+    const run = () => layout(nodes, edgesOf(pages), 800, 500);
+    expect(run()).toEqual(run());
+    for (const q of run()) {
+      expect(q.x).toBeGreaterThan(0); expect(q.x).toBeLessThan(800);
+      expect(q.y).toBeGreaterThan(0); expect(q.y).toBeLessThan(500);
+    }
+  });
+});
+
+describe('graph labels', () => {
+  it.each([[1100, 600], [900, 330], [700, 420]])('do not overlap at %d by %d', (w, h) => {
+    const nodes = pages.filter((page) => !page.draftFrom).map((page) => ({ id: page.id, group: page.team, room: page.title.length * 6.8 }));
+    const points = layout(nodes, edgesOf(pages), w, h);
+    const clashes = points.flatMap((a, i) => points.slice(i + 1).filter((b, j) =>
+      Math.abs(a.x - b.x) < (nodes[i].room + nodes[i + 1 + j].room) / 2 && Math.abs(a.y - b.y) < 16).map((b) => `${a.id}/${b.id}`));
+    expect(clashes).toEqual([]);
+  });
+});
+
+describe('sample content', () => {
+  it('has unique IDs, known teams and no broken links', () => {
+    expect(new Set(pages.map((page) => page.id)).size).toBe(pages.length);
+    const titles = new Set(pages.map((page) => page.title));
+    const ids = new Set(pages.map((page) => page.id));
+    for (const page of pages) {
+      expect(teams.some((t) => t.id === page.team)).toBe(true);
+      for (const title of linkTitles(page.body)) expect(titles, `${page.id}: ${title}`).toContain(title);
+    }
+    for (const team of teams) for (const item of team.news) expect(ids).toContain(item.page);
+  });
+});
