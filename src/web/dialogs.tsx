@@ -20,6 +20,10 @@ export function Dialog({ title, onClose, children, className = '', bare }: { tit
   );
 }
 
+export const Level = ({ level, team }: { level: Visibility; team?: string }) => (
+  <span className="level" title={levels[level].about}><Icon name={level} size={14} />{level === 'team' && team ? team : levels[level].label}</span>
+);
+
 export function LevelPicker({ value, onChange, team, author }: { value: Visibility; onChange: (v: Visibility) => void; team: Team; author: string }) {
   const name = useId();
   return (
@@ -32,7 +36,7 @@ export function LevelPicker({ value, onChange, team, author }: { value: Visibili
             <input type="radio" name={name} checked={value === level} disabled={blocked} onChange={() => onChange(level)} />
             <Icon name={level} />
             <span><strong>{level === 'team' ? team.name : levels[level].label}</strong>
-              <small>{blocked ? (level === 'public' ? 'Only a team owner can make a page public' : 'Only the author can make a page private') : levels[level].about}</small></span>
+              <small>{blocked ? (level === 'public' ? 'Only a team owner can make it public' : 'Only the author can make it private') : levels[level].about}</small></span>
           </label>
         );
       })}
@@ -40,8 +44,9 @@ export function LevelPicker({ value, onChange, team, author }: { value: Visibili
   );
 }
 
-export function ShareDialog({ page, team, onClose }: { page: Page; team: Team; onClose: () => void }) {
-  const { changePage, notify } = useApp();
+/** Shares a page or an API. */
+export function ShareDialog({ page, team, onSave, onClose }: { page: Pick<Page, 'title' | 'author' | 'visibility' | 'shares'>; team: Team; onSave: (change: { visibility: Visibility; shares: string[] }) => void; onClose: () => void }) {
+  const { notify } = useApp();
   const [level, setLevel] = useState(page.visibility);
   const [people, setPeople] = useState(page.shares ?? []);
   const [name, setName] = useState('');
@@ -66,8 +71,8 @@ export function ShareDialog({ page, team, onClose }: { page: Page; team: Team; o
         {people.map((n) => <li key={n}><Avatar name={n} /><span>{n}</span><button className="text-button" onClick={() => setPeople(people.filter((x) => x !== n))} aria-label={`Remove ${n}`}>Remove</button></li>)}
       </ul>
       <LevelPicker value={level} team={team} author={page.author} onChange={pick} />
-      {level === 'private' && page.visibility !== 'private' && !!held.length && <p className="hint">Making a page private removes everyone it was shared with.</p>}
-      <footer><button className="button" onClick={onClose}>Cancel</button><button className="button primary" onClick={() => { changePage(page.id, { visibility: level, shares: people }); notify('Sharing updated'); onClose(); }}>Save sharing</button></footer>
+      {level === 'private' && page.visibility !== 'private' && !!held.length && <p className="hint">Making it private removes everyone it was shared with.</p>}
+      <footer><button className="button" onClick={onClose}>Cancel</button><button className="button primary" onClick={() => { onSave({ visibility: level, shares: people }); notify('Sharing updated'); onClose(); }}>Save sharing</button></footer>
     </Dialog>
   );
 }
@@ -137,7 +142,6 @@ export function Palette({ initial, onClose, onTheme }: { initial: string; onClos
     const actions: Item[] = [
       { key: 'a-new', label: 'Create a page', detail: mine.name, icon: 'plus', run: () => setCreating(mine.id) },
       { key: 'a-home', label: 'Go to home', detail: 'All sites', icon: 'home', run: jump('#home') },
-      { key: 'a-api', label: 'Open the API reference', detail: 'Endpoints and examples', icon: 'api', run: jump('#api') },
       { key: 'a-graph', label: 'Open the graph', detail: 'Every page and link', icon: 'graph', run: jump('#graph') },
       { key: 'a-drafts', label: 'Review drafts', detail: `${drafts.length} waiting`, icon: 'draft', run: jump('#drafts') },
       { key: 'a-theme', label: 'Switch between light and dark', detail: 'Appearance', icon: 'theme', run: onTheme },
@@ -153,7 +157,13 @@ export function Palette({ initial, onClose, onTheme }: { initial: string; onClos
         item: { key: page.id, label: page.title, detail, icon: page.visibility, color: team(page.team).color, run: jump(`#p-${page.id}`) } as Item };
     });
     if (!q) return [...actions, ...sites];
-    const calls: Item[] = apis.flatMap((api) => api.operations.map((op) => ({ key: op.id, label: `${op.method} ${op.path}`, detail: op.summary, icon: 'api', run: jump(`#a-${op.id}`) })));
+    const calls: Item[] = apis.flatMap((api) => {
+      const { name, color } = team(api.team);
+      return [
+        { key: `api-${api.id}`, label: api.title, detail: `API, ${name}`, icon: 'api', color, run: jump(`#api-${api.id}`) } as Item,
+        ...api.operations.map((op): Item => ({ key: op.id, label: `${op.method} ${op.path}`, detail: `${op.summary}, ${name}`, icon: 'api', color, run: jump(`#a-${op.id}`) })),
+      ];
+    });
     const match = (i: Item) => i.label.toLowerCase().includes(q);
     return [...sites.filter(match), ...docs.filter((d) => d.rank < 9).sort((a, b) => a.rank - b.rank || b.links - a.links).map((d) => d.item), ...calls.filter((i) => match(i) || i.detail.toLowerCase().includes(q)), ...actions.filter(match)];
   }, [query, published, drafts, teams, team, setCreating, apis, onTheme]);
