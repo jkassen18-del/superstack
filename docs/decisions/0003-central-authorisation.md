@@ -19,9 +19,10 @@ against the same cases:
 
 - `can(viewer, action, resource)` for a single page, revision, file, export or
   MCP call.
-- `readableBy(viewer)`, a parameterised SQL condition for lists, search, graph,
-  backlinks and counts. It applies inside the query, before limits, counts,
-  ranking output and snippets.
+- `readableBy(viewer, action)`, a parameterised SQL condition for lists, search,
+  graph, backlinks and counts. The action states what is being listed: published
+  pages, drafts, history or trash. It applies inside the query, before limits,
+  counts, ranking output and snippets.
 
 Rules for using it:
 
@@ -37,7 +38,8 @@ Rules for using it:
    exist. A 403 is used only when the viewer can read the page but not perform
    the action.
 5. Sharing, visibility, role and ownership changes are written in the same
-   transaction as their audit entry.
+   transaction as their audit entry. The write repeats the permission condition,
+   and the entry is added only if the write changed something.
 
 ## Viewers
 
@@ -47,7 +49,7 @@ Rules for using it:
 | Guest | Invited outsider. Reads public pages and pages shared with them. Holds no team role |
 | Member | Active company account |
 | Team viewer, editor, owner | A member with that role in the page's team |
-| Author | The one member responsible for a page. Matters only for private pages, and only while they are an editor or owner of that team |
+| Author | The one member responsible for a page. Author rights apply only while they are an active editor or owner of that team |
 | Admin | Manages accounts, teams and settings. Reads content only as a member, or through a role or share |
 
 The guest type exists because an invited outsider must not receive company
@@ -72,27 +74,50 @@ read private pages by virtue of their role.
 | Action | Who |
 |---|---|
 | Create a page | Team editor or owner |
-| Read or edit a draft; read history | Team editor or owner; for a private page, the author or someone with an edit share |
+| Read or edit a draft | Team editor or owner, or someone with an edit share; for a private page, the author or someone with an edit share |
+| Read history | Team editor or owner, except revisions saved while the page was private; those, and all history of a private page, are for the author only |
 | Publish up to company level | Team editor or owner; for a private page, the author |
 | Make a page public, or publish a new version of a public page | **[owner]** Team owner only |
 | Narrow visibility to company or team | Team editor or owner |
-| Make a page private | Its author only |
+| Make a page private | Its author only. All shares are removed, and the author may add new ones |
+| Widen a private page | Its author, once any unpublished draft is published or discarded |
 | Share with a member (view or edit) | Team editor or owner; for a private page, the author |
 | Share with a guest (view only) | Team owner; for a private page, an author who is also a team owner |
-| Delete to trash, restore | Team editor or owner; for a private page, the author |
-| Transfer a private page whose author has left the team or been disabled | Team owner or admin. Audited; the previous author, other team owners and admins are notified |
+| Delete to trash; read or restore from trash | Team editor or owner; for a private page, the author |
+| Delete permanently | Team owner; for a private page, the author; or automatically when the retention period ends |
+| Transfer a private page whose author is no longer an active editor or owner of the team | Team owner or admin, to an active editor or owner of that team. Audited; the previous author, other team owners and admins are notified |
 | Change team roles, theme and navigation | Team owner |
-| Create teams, invite or disable accounts | Admin |
+| Create teams, invite or disable accounts, change an account between member and guest | Admin |
+| Appoint a team owner, including the first | Admin. Audited; existing owners of that team are notified |
+| Grant or remove the admin role | Admin. Audited; other admins are notified |
 
-An edit share allows editing and saving drafts. It does not allow publishing,
-sharing or changing visibility.
+An edit share allows reading and editing the current draft. It does not allow
+reading history, publishing, sharing or changing visibility.
 
 **[owner]** There are no secret links. Every share names an account.
 
-Each revision records the visibility it was saved under. Someone reading history
-needs history access to the page and must also be admitted by that revision's
-visibility. Text written while a page was private therefore stays with its
-author after the page is widened.
+Further rules:
+
+- **Revisions.** Each revision records the visibility it was saved under. A
+  private revision stays with the author after the page is widened, whatever
+  shares are added later. An unpublished draft cannot be carried into a wider
+  audience, because widening waits until it is published or discarded. Widening
+  saves the published text as a new revision at the new visibility, so readers
+  see that text and nothing earlier.
+- **Files.** A file belongs to the revisions that use it. A viewer can read it
+  only through a revision they can read: the published version for readers, the
+  draft or history for those allowed to see them.
+- **Trash.** A trashed page and its files are hidden from everyone else. A
+  restored page has no shares and returns at team level, or as private if it was
+  private. Making it wider again follows the rules above.
+- **Last owner and admin.** A role change cannot remove a team's last owner.
+  Disabling an account can, so that access can always be cut off; an admin then
+  appoints another. The last active admin cannot be removed or disabled.
+- **Member and guest.** Changing a member to a guest removes their team roles and
+  all their shares. An owner can then share with them as a guest.
+
+Not supported until OFF-146 defines them: moving a page between teams, deleting
+or renaming a team, and changing the author of a page that is not private.
 
 Search, graph, backlinks and export use the published version only.
 
@@ -104,8 +129,9 @@ the token's scope, and a fixed limit on what MCP can do.
 - MCP can search, read, export, create a draft and update a draft.
 - MCP cannot publish, share, change visibility, manage roles or delete.
 - An MCP draft is private to the user. A proposed change to an existing page is
-  a private draft linked to that page. MCP can update only the user's own
-  private drafts. A person moves the content anywhere wider.
+  a private draft linked to that page. A person moves the content anywhere wider.
+- MCP can update a draft only while it is private, belongs to the user and has no
+  shares. Sharing it ends MCP access to change it.
 
 ## Consequences
 
@@ -113,10 +139,13 @@ the token's scope, and a fixed limit on what MCP can do.
   measured against the free-tier limits in OFF-146.
 - The `Db` port has only `query`. Rule 5 needs an atomic batch or transaction,
   so OFF-146 extends the port.
+- Search syntax differs between D1 and Postgres, so search needs its own adapter
+  even though the access condition is shared. `FileStore` holds whole files in
+  memory, which does not suit video; OFF-149 decides on streaming.
 - Private pages can be recovered only through an audited transfer. This is
   slower when someone leaves.
-- An admin can still give themselves a role or transfer an orphaned page. The
-  policy makes this visible, not impossible.
+- An admin can still appoint themselves team owner or transfer an orphaned page.
+  The policy makes this visible, not impossible.
 - Anyone operating the database or its backups is outside this policy.
 
 ## Alternatives rejected
