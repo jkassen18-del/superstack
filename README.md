@@ -10,11 +10,6 @@ AI access. Early setup: there is no usable product yet.
     npm run preview    # build, then Cloudflare Pages with the API
     npm test
 
-## Develop with Claude Code
-
-    git clone https://github.com/jkassen18-del/superstack
-    cd superstack && npm ci && claude
-
 Run `/mcp` to sign in to Linear and Notion. First prompt:
 
 > Read AGENTS.md and PROJECT.md, then take OFF-142 (threat model).
