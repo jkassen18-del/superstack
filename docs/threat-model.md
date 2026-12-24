@@ -19,7 +19,8 @@ and how an AI provider handles data after a user sends it there.
 
 **Assumed, to be confirmed by the issue named:**
 
-- A1: Cloudflare free-tier limits match `PROJECT.md` (OFF-144).
+- A1: Cloudflare free-tier limits match `PROJECT.md`, and its free rate limiting
+  and daily database allowances are enough for the expected use (OFF-144).
 - A2: Cloudflare Access can cover every preview hostname at no cost (OFF-144).
 - A3: Better Auth supports the passkey, TOTP and invite flows needed within the
   CPU limit (OFF-145).
@@ -40,7 +41,7 @@ and how an AI provider handles data after a user sends it there.
 |---|---|
 | Secret | Session tokens, OAuth tokens, TOTP seeds, recovery codes, signing keys |
 | Restricted | Private and team pages, drafts, history, files, backups |
-| Internal | Company pages, team names, audit log |
+| Internal | Company pages, team names, audit log. A team with a public page has a public name |
 | Personal | Names, email addresses, IP addresses, activity records |
 | Public | Published public pages |
 
@@ -108,13 +109,15 @@ test.
 |---|---|---|---|
 | Page, preview card, page metadata | `can` | Content, title or existence | OFF-146 |
 | Hub, page tree, navigation, counts | `readableBy` | Titles, number of hidden pages | OFF-146 |
-| Drafts, history and diffs | `can`, page and revision | Unpublished or formerly private text | OFF-147 |
+| Drafts, history, diffs and trash | `can` on page and revision; `readableBy` for lists | Unpublished or formerly private text | OFF-147 |
 | Search, snippets, link suggestions | `readableBy` | Hits, snippets, totals | OFF-148 |
 | Wiki links and backlinks | `readableBy` | Target or source titles | OFF-148 |
 | Graph nodes and edges | `readableBy` on both ends | Hidden nodes, edges to them | OFF-148 |
-| Files, thumbnails and uploaded video | `can` on the owning page | File, name or existence | OFF-149 |
+| Files, thumbnails and uploaded video | `can` on a revision that uses the file | File, name or existence | OFF-149 |
 | PDF, DOCX and XLSX export | `can`, or `readableBy` for several pages | Anything not visible on screen | OFF-149 |
 | MCP search, read and export | Same functions, limited by token scope | As above | OFF-151 |
+| Audit log, transfer and role notifications | Admin or the named recipient; page IDs only | Titles or text of private pages | OFF-146 |
+| Member and team lists | Members only; a guest sees only the names of teams that shared a page with them; an anonymous visitor to a team without public pages gets a 404 | Names, email addresses, team names | OFF-146 |
 | Feeds, sitemap, email and notifications, if added | As an anonymous viewer or the recipient | Titles of restricted pages | The issue adding it |
 
 Backups are the one bulk read outside the policy. See T27.
@@ -135,16 +138,17 @@ listed under residual risks.
 
 | ID | Where | Type | Threat | L x I | Severity | Mitigation | Proof | Issue | After |
 |---|---|---|---|---|---|---|---|---|---|
-| T1 | F2, TB3 | I, E | A user changes a page or team ID in a request and reads or edits another team's page | 4x4 | Critical | Decision 0003: one policy, denied by default, viewer taken from the session | Matrix test of every viewer, level and action, including denials | OFF-146 | Low |
+| T1 | F2, TB3 | I, E | A user changes a page or team ID in a request and reads or edits another team's page | 4x4 | Critical | Decision 0003: one policy, denied by default, viewer taken from the session | Matrix test of every viewer, level and action, including denials: an owner cannot publish another author's private page, and an author who is only an editor cannot make one public | OFF-146 | Low |
 | T2 | P4 | I | A new route or query skips the policy | 3x4 | Critical | Content tables reachable only through the repository module, which requires a viewer | Build-failing test on imports and table access; every route tested as anonymous | OFF-146 | Low |
 | T3 | F2, F10 | I | Search, graph, backlinks, trees or counts reveal hidden titles or snippets | 4x3 | Critical | `readableBy` inside the query; graph checks both ends of an edge | Leak test with a unique marker in a hidden page, asserted absent from every read path | OFF-148 | Low |
 | T4 | F2 | I | Different errors, a "name already taken" message or a visible broken link confirm that a hidden page exists | 3x2 | Medium | Same 404 for hidden and missing; URLs use random IDs, with the name decorative; links to hidden and missing pages look the same | Compare status, headers and body for both cases | OFF-146, OFF-148 | Low |
-| T5 | F2, S1 | I | History or a draft exposes text from when a page was private | 3x3 | High | Revisions keep the visibility they were saved under; readers get the published version only | Widen a private page, then read its history as another editor | OFF-147 | Low |
-| T6 | F2 | I | A page, or a version of a public page, is made public by mistake | 3x4 | Critical | Only a team owner can publish publicly; confirmation names the audience; public pages carry a label | Editor attempt is refused; UI test of the confirmation | OFF-146, OFF-147 | Medium |
+| T5 | F2, S1 | I | History or a draft exposes text from when a page was private | 3x3 | High | Revisions keep the visibility they were saved under; private revisions stay with the author; widening waits for any draft to be published or discarded | Widen a private page, share it with another editor, then read its history as them; widening with a pending draft is refused | OFF-147 | Low |
+| T6 | F2 | I | A page, or a version of a public page, is made public by mistake | 3x4 | Critical | Only a team owner can publish publicly; pages restored from trash return at team level or private; confirmation names the audience; public pages carry a label | Editor attempts to publish, and to restore a public page as public, are refused; UI test of the confirmation | OFF-146, OFF-147 | Medium |
 | T7 | F2 | I | A removed or disabled user keeps access through a session, token or cached response | 3x4 | Critical | Roles and status read per request; disabling revokes sessions and tokens; restricted responses send `Cache-Control: private, no-store` | Revoke, then repeat each read path at once | OFF-145, OFF-146 | Low |
-| T8 | P4 | E, R | A team owner removes a private page's author from the team, then transfers the page to themselves to read it | 2x3 | Medium | Transfer is audited and notifies the author, other owners and admins | Test the audit entry and notifications | OFF-146 | Low |
+| T8 | P4 | E, R | A team owner demotes or removes a private page's author, or an admin disables them, then transfers the page to themselves to read it | 2x3 | Medium | Transfer only when the author is no longer an active editor or owner, and only to one; audited; notifies the author, other owners and admins | Transfer tests for demotion, removal and disabling, with audit entry and notifications | OFF-146 | Low |
 | T9 | F2 | E | A request sets fields it should not, such as author, role or visibility | 3x4 | Critical | Validate against an explicit list of fields; separate operations for visibility, sharing and roles | Extra fields are rejected or ignored, per operation | OFF-146 | Low |
 | T10 | P4 | T, I | Crafted input alters SQL or search syntax | 3x4 | Critical | Bound parameters only; search text converted to quoted terms | Injection and malformed search tests | OFF-146, OFF-148 | Low |
+| T41 | P4 | I | Old shares still admit people after a page is made private, restored or transferred, or after a member becomes a guest | 3x3 | High | Each of these changes removes the shares concerned | Make each change, then read the page as the former recipient | OFF-146 | Low |
 
 ### Sign-in
 
@@ -166,7 +170,7 @@ listed under residual risks.
 | T19 | F5 | E, I, P | A video embed loads a hostile frame, or tells the video host what someone is reading | 3x3 | High | Store host and video ID, not markup; exact allow-list of hosts, matched by `frame-src`; sandboxed frame; load on click; no page address in the referrer | Look-alike host tests; no request to the host before a click | OFF-147 | Low |
 | T20 | TB4 | I | An external image tracks readers, or carries data out in its address | 3x3 | High | Images only from this site (`img-src 'self'`); external images are shown as links | Render test and header test | OFF-147 | Low |
 | T21 | F11 | E, I | An uploaded HTML or SVG file runs script on the site's address | 3x4 | Critical | Type allow-list checked by content; `nosniff`; download by default; only safe image and video types shown inline | Upload and response tests with disguised files | OFF-149 | Low |
-| T22 | F2, F11 | I | A file address is guessed or forwarded and skips page permissions | 3x4 | Critical | Private bucket; files served through P4 with the owning page's permission; no pre-signed links | Request the file as every viewer type, and after revocation | OFF-149 | Low |
+| T22 | F2, F11 | I | A file address is guessed or forwarded, or a removed or unpublished file is requested, and skips permissions | 3x4 | Critical | Private bucket; files served through P4 only when the viewer can read a revision that uses them; a save cannot add a file the person cannot already read or did not upload; no pre-signed links | Request the file as every viewer type and after revocation; also a file used only in a private revision, and one used only in a draft of a public page; saving a revision that adds an unreadable file, on the same page or another, is refused | OFF-149 | Low |
 | T23 | E1 | E | An exported cell runs as a formula in a spreadsheet | 3x3 | High | Write user text as text cells, never formulas | Cells starting with `=`, `+`, `-`, `@`, tab and carriage return | OFF-149 | Low |
 | T24 | E1 | T, D | An imported DOCX or XLSX carries script or expands until the browser fails | 3x2 | Medium | Import in the browser with size limits; output passes the same Markdown rules on the server | Hostile and oversized file tests | OFF-149 | Low |
 | T25 | F2 | T | Two people save at once and one overwrites the other | 3x2 | Medium | Version check on save; the refused text is kept for the user | Concurrent save test | OFF-147 | Low |
@@ -175,10 +179,10 @@ listed under residual risks.
 
 | ID | Where | Type | Threat | L x I | Severity | Mitigation | Proof | Issue | After |
 |---|---|---|---|---|---|---|---|---|---|
-| T26 | F2, P2 | D | Anonymous traffic or costly searches use up the daily free allowance and take the site down | 4x3 | Critical | Rate limits at the edge and in the API; page size, search length and upload limits; static files served without the API | Limit tests; allowance alert | OFF-144, OFF-148 | Medium |
+| T26 | F2, P2 | D | Anonymous traffic or costly searches use up the daily free allowance and take the site down | 4x3 | Critical | Rate limits in the API, with the free edge rule as a coarse first layer; page size, search length and upload limits; static files served without the API | Limit tests; allowance alert | OFF-144, OFF-148 | Medium |
 | T27 | F15, S3 | I | A backup, which holds every private page, is read by someone who could not read the pages | 2x4 | High | Encrypt before storage, with the key held separately; separate private bucket; access limited to named operators; secrets left out | Check access settings; decrypt fails without the key | OFF-152 | Medium |
-| T28 | S1, S3 | D, T | Content is lost, or a restore brings back revoked access | 2x4 | High | Scheduled backups and tested restore; a restore ends all sessions and tokens and requires a review of roles before opening | Restore into an empty environment and compare | OFF-152 | Low |
-| T29 | F12, S4 | R | A person denies changing access, or someone edits the record | 2x3 | Medium | Audit entry in the same transaction; the app has no update or delete operation for entries | Failed audit write cancels the change | OFF-146 | Low |
+| T28 | S1, S3 | D, T | Content is lost, or a restore brings back revoked access | 2x4 | High | Scheduled backups and tested restore; the search index is rebuilt, not copied; a restore ends all sessions and tokens and requires a review of roles before opening | Restore into an empty environment and compare; the backup job completes within the scheduled job CPU limit | OFF-152 | Low |
+| T29 | F12, S4 | R | A person denies changing access, or someone edits the record | 2x3 | Medium | Audit entry in the same transaction, added only when the change took effect; the app has no update or delete operation for entries | Failed audit write cancels the change; permission revoked before the write leaves no change and no entry | OFF-146 | Low |
 | T30 | TB7 | I | A preview address is public, or staging holds real data | 3x3 | High | Access control on all preview hostnames; separate database, bucket and secrets; invented data only | Signed-out request to each hostname is refused | OFF-144 | Low |
 | T31 | TB6 | T, E | A malicious dependency, action or change reaches production | 2x4 | High | Lockfile installs; reviewed changes; pinned actions; least-privilege tokens; production needs approval and deploys the tested build | Repository and workflow settings check | OFF-144 | Medium |
 | T32 | P2, B1 | I | Secrets or page text appear in logs, errors or the public repository | 3x3 | High | Secrets in the host's secret store; logs hold IDs, not content, tokens or query text; generic errors to users | Log capture test; secret scan of changes | OFF-144, OFF-145 | Low |
@@ -188,10 +192,11 @@ listed under residual risks.
 | ID | Where | Type | Threat | L x I | Severity | Mitigation | Proof | Issue | After |
 |---|---|---|---|---|---|---|---|---|---|
 | T33 | F4, F8 | E | An MCP call acts with service rights instead of the user's | 3x4 | Critical | P5 calls P4 as the user; it has no other route to storage | The T1 matrix repeated through MCP | OFF-151 | Low |
-| T34 | TB2 | I, E | Text in a page instructs the AI client to copy restricted content somewhere others can read | 4x3 | Critical | MCP drafts are always private to the user; MCP cannot publish, share or widen; results are marked as untrusted content; external images are blocked (T20) | Hostile page test: no call can widen access | OFF-151 | Medium |
+| T34 | TB2 | I, E | Text in a page instructs the AI client to copy restricted content somewhere others can read | 4x3 | Critical | MCP drafts are private to the user, and MCP cannot change one once it is shared; MCP cannot publish, share or widen; results are marked as untrusted content; external images are blocked (T20) | Hostile page test: no call can widen access; an update to a draft that is or was shared is refused | OFF-151 | Medium |
 | T35 | F4 | S | A token is stolen, or one issued for another service is accepted | 2x4 | High | OAuth with PKCE; exact redirect addresses; short-lived tokens bound to this server; rotating refresh tokens; the user can revoke a client | Wrong audience, expired, reused and revoked token tests | OFF-151 | Low |
 | T36 | F4 | S, E | A user is tricked into connecting a hostile client | 3x3 | High | Consent page shows the client, redirect host and scopes; read and draft scopes are separate; consent is never automatic | Consent and scope tests | OFF-151 | Medium |
 | T37 | F4 | D, R | A client loops, floods drafts, or acts without a trace | 3x2 | Medium | Limits per user and client; every call logged with user, client, tool, page ID and result, without content | Limit and log tests | OFF-151 | Low |
+| T42 | P5 | I, E | Client registration makes the server fetch an address chosen by an attacker | 2x3 | Medium | Fetch client details over HTTPS from public addresses only, with size, time and redirect limits | Private address, redirect and oversized response tests | OFF-151 | Low |
 
 ### Privacy
 
@@ -216,9 +221,8 @@ listed under residual risks.
 
 ## Residual risks
 
-These are proposed for acceptance. The project owner accepts them, or not, when
-approving this document. Review all of them before real content goes in, and by
-24 June 2027 at the latest.
+The project owner accepted these on 24 December 2026. Review all of them before
+real content goes in, and by 24 June 2027 at the latest.
 
 | ID | Risk | Rating | Why it remains |
 |---|---|---|---|
@@ -236,7 +240,8 @@ approving this document. Review all of them before real content goes in, and by
 
 1. OFF-144: T26, T30 to T32.
 2. OFF-145: T7, T11 to T16, T32.
-3. OFF-146: the policy and its matrix, T1, T2, T4, T6 to T10, T18, T29, T38, T39.
+3. OFF-146: the policy and its matrix, T1, T2, T4, T6 to T10, T18, T29, T38,
+   T39, T41.
 4. Later issues add their threats' tests before merging.
 
 An issue is not ready for sign-off until the proof named for its threats passes.
