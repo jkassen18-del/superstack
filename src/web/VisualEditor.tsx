@@ -13,7 +13,7 @@ import { beside, holder, insert, kindAt, keys, linkAt, outside, removeHolder, ru
 import { closedOff, schema, toDoc, write, writeNode } from './doc';
 import { COLOURS, safeHref } from './inline';
 import { Menu, step } from './Menu';
-import { fromHtml, fromText, plainOf, rebuilt, sliceFor, tooBig } from './paste';
+import { cleaned, fromHtml, fromText, plainOf, sliceFor, tooBig } from './paste';
 
 const N = schema.nodes, M = schema.marks;
 
@@ -95,7 +95,7 @@ const room = new Plugin({
   },
 });
 
-interface Open { kind: 'block' | 'page'; from?: number; query: string; at: number; x: number; y: number }
+interface Open { kind: 'block' | 'page'; from?: number; query: string; at: number; x: number; y: number; up?: boolean }
 interface Choice { name: string; about: string; block?: Block }
 
 export function VisualEditor({ body, onChange, preview, titles }: { body: string; onChange: (markdown: string) => void; preview: (markdown: string) => ReactNode; titles: string[] }) {
@@ -122,8 +122,8 @@ export function VisualEditor({ body, onChange, preview, titles }: { body: string
   /** Where a menu opens: under the text, or above it near the bottom. */
   const place = (v: EditorView, pos: number) => {
     const at = v.coordsAtPos(pos), el = box.current!, area = el.getBoundingClientRect(), top = at.top - area.top, under = at.bottom - area.top + 6;
-    const y = under + 250 <= area.height || top < area.height - under ? Math.min(under, Math.max(4, area.height - 60)) : Math.max(4, top - 256);
-    return { x: Math.max(8, Math.min(at.left - area.left, area.width - 290)), y: y + el.scrollTop };
+    const up = under + 250 > area.height && top >= 256, y = up ? top - 6 : Math.max(4, Math.min(under, area.height - 60));
+    return { x: Math.max(8, Math.min(at.left - area.left, area.width - 290)), y: y + el.scrollTop, up };
   };
   live.current = { onChange, menu, found, pick };
 
@@ -205,7 +205,7 @@ export function VisualEditor({ body, onChange, preview, titles }: { body: string
           return true;
         },
       },
-      transformPasted: (slice) => new Slice(rebuilt(slice.content), slice.openStart, slice.openEnd),
+      transformPasted: cleaned,
       clipboardTextSerializer: (slice) => plainOf(slice.content),
       handlePaste(_, e, own) {
         const { $from, $to } = v.state.selection, slice = read(e.clipboardData, $from.parent, $from.parent.type === N.pre && $from.sameParent($to), own);
@@ -297,7 +297,7 @@ export function VisualEditor({ body, onChange, preview, titles }: { body: string
       {fault && <p className="fault" role="alert">Your last changes are not being kept. Copy your text, then undo the last change or choose Markdown.</p>}
       <div className="area" ref={box}>
         <div className="surface" onMouseDown={(e) => { if (e.target === e.currentTarget && v) { e.preventDefault(); v.dispatch(v.state.tr.setSelection(TextSelection.atEnd(v.state.doc))); v.focus(); } }} />
-        {menu && <Menu label={menu.kind === 'page' ? 'Link a page' : 'Insert a block'} found={found} at={menu.at} x={menu.x} y={menu.y} pick={pick} />}
+        {menu && <Menu label={menu.kind === 'page' ? 'Link a page' : 'Insert a block'} found={found} at={menu.at} x={menu.x} y={menu.y} up={menu.up} pick={pick} />}
       </div>
       {[...parts.current.values()].map((p) => createPortal(<Controls part={p} preview={preview} />, p.ui, `${p.id}`))}
     </div>

@@ -505,6 +505,9 @@ h1, h2, .site-cards h3, .page-list strong, .crumbs span { overflow-wrap: anywher
   .graph-page { height: auto; } .graph-page > .graph { flex: none; height: 340px; }
   .actions { position: static; transform: none; display: flex; flex-wrap: wrap; width: fit-content; margin-block: 16px; }
 }
+@media (max-height: 560px) {
+  .editor[data-mode='visual'] { height: auto; } .editor[data-mode='visual'] .write { min-height: auto !important; } .editor .visual > .area { min-height: 260px; }
+}
 
 /* Visual editor */
 .modes { display: flex; padding: 2px; border: 1px solid var(--line); border-radius: 8px; }

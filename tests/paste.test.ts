@@ -2,7 +2,8 @@
 import { DOMParser as Reader, type Node } from 'prosemirror-model';
 import { describe, expect, it } from 'vitest';
 import { schema, toDoc, write } from '../src/web/doc';
-import { fromHtml, fromText, plainOf, rebuilt, sliceFor, tooBig } from '../src/web/paste';
+import { Fragment, Slice } from 'prosemirror-model';
+import { cleaned, fromHtml, fromText, plainOf, rebuilt, sliceFor, tooBig } from '../src/web/paste';
 
 const pasted = (html: string) => { const found = fromHtml(html); return found.length ? write(schema.node('doc', null, found)) : ''; };
 
@@ -52,6 +53,16 @@ describe('pasting', () => {
     expect(list.attrs).toEqual({ src: null, gap: 1, kind: 'bullets' });
     expect(list.firstChild!.attrs.done).toBe(false);
     expect([drawn.attrs, drawn.firstChild!.attrs.src]).toEqual([{ src: null, gap: 1, kind: 'bar', title: 'a b' }, null]);
+  });
+
+  it('lays out blocks nested thousands deep, and closes the ends of the slice', () => {
+    let n = schema.node('paragraph', null, [schema.text('hello')]);
+    for (let i = 0; i < 3000; i++) n = schema.node('details', { summary: 's' }, [n]);
+    const { content, openStart } = cleaned(new Slice(Fragment.from(n), 3001, 3001));
+    let deep = 0;
+    for (let at = content.firstChild; at && !at.isLeaf; at = at.firstChild) deep++;
+    expect([deep, openStart]).toEqual([7, 7]);
+    expect(content.textBetween(0, content.size)).toBe('hello');
   });
 
   it('keeps every word when copied as plain text', () => {

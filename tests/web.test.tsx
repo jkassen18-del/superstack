@@ -178,6 +178,17 @@ describe('addresses', () => {
   });
 });
 
+describe('very large tables', () => {
+  it('are shown as text by the page view', () => {
+    const start = performance.now(), html = renderToStaticMarkup(<Markdown body={`Intro\n\n|${'a|'.repeat(5000)}\n${'|\n'.repeat(5000)}`} link={() => null} embed={() => null} />);
+    expect(html).not.toContain('<table');
+    expect(html).toContain('too large to show as a table');
+    expect(performance.now() - start).toBeLessThan(2000);
+    const many = renderToStaticMarkup(<Markdown body={`|${'a|'.repeat(60)}\n${'|\n'.repeat(60)}\n`.repeat(50)} link={() => null} embed={() => null} />);
+    expect(many.match(/<table/g)!.length).toBe(5);
+  });
+});
+
 describe('links between pages', () => {
   it('finds wiki links once each', () => {
     expect(linkTitles('[[A]] then [[B|bee]] then [[A]]')).toEqual(['A', 'B']);

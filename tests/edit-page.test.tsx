@@ -88,7 +88,25 @@ it('always leaves a line to type on, and undo brings the text back', async () =>
 it('uses Ctrl+K for a link', async () => {
   await start('word');
   await keyDown('k', { ctrlKey: true });
-  // The page search listens for the same keys and leaves an event alone that was already used.
   expect(last.defaultPrevented).toBe(true);
   expect(box.querySelector('.about input[placeholder="https://"]')).not.toBeNull();
+}, 15000);
+
+it('puts a pasted video after the list, and Shift+Enter starts a line', async () => {
+  await start('- a');
+  await keyDown('Backspace');
+  await paste('<ul><li>one</li></ul>');
+  await paste('', 'note\n\n@[video](V)');
+  expect(kept).toBe('- one\n\nnote\n\n@[video](V)');
+}, 15000);
+
+it('copies words as plain text and keeps the language of code', async () => {
+  await start('Ask [[On-call]] now\n\n```js\nx\n```');
+  const got: Record<string, string> = {};
+  await act(async () => { const e = new Event('copy', { bubbles: true, cancelable: true }); Object.defineProperty(e, 'clipboardData', { value: { clearData() {}, setData: (t: string, v: string) => { got[t] = v; } } }); surface().dispatchEvent(e); });
+  expect(got['text/plain']).toBe('Ask On-call now\n\nx');
+  await paste(got['text/html']);
+  expect(kept ?? '').toContain('```js\nx\n```');
+  await keyDown('Enter', { shiftKey: true });
+  expect(last.defaultPrevented).toBe(true);
 }, 15000);

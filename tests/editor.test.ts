@@ -1,5 +1,5 @@
 import type { Node } from 'prosemirror-model';
-import { AllSelection, EditorState, TextSelection } from 'prosemirror-state';
+import { AllSelection, EditorState, NodeSelection, TextSelection } from 'prosemirror-state';
 import { describe, expect, it } from 'vitest';
 import { blocks, matching, templates } from '../src/web/blocks';
 import { beside, insert, linkAt, removeHolder, tableEdits, turn } from '../src/web/commands';
@@ -126,6 +126,17 @@ describe('limits and awkward text', () => {
     }
   });
 
+  it('keeps cells apart when a label, a link or an address holds a backtick', () => {
+    const { status, page } = schema.nodes, link = schema.text('here', [schema.marks.link.create({ href: 'https://x.example/`a' })]);
+    for (const odd of [status.create({ label: '5`', colour: 'red' }), page.create({ title: 'A`', label: '' }), page.create({ title: 'A', label: 'b`' }), link]) {
+      const row = (kind: string, cell: string, words: Node[][]) => schema.node(kind, null, words.map((w) => schema.node(cell, null, w)));
+      const table = schema.node('table', null, [row('head', 'title', [[], [], []]), row('row', 'cell', [[odd], [schema.text('6`')], [schema.text('z')]])]);
+      const last = toDoc(write(schema.node('doc', null, [table]))).firstChild!.child(1);
+      expect(last.children.map((c) => c.textContent).slice(1)).toEqual(['6`', 'z']);
+      expect(last.firstChild!.childCount).toBe(1);
+    }
+  });
+
   it('keeps pipes and escapes in table rows readable', () => {
     const cells = (row: string) => toDoc(`${row}\n|---|`).firstChild!.firstChild!.children.map((c) => c.textContent);
     expect(cells('| `a|b` | c\\|d | e |')).toEqual(['a|b', 'c|d', 'e']);
@@ -178,6 +189,19 @@ describe('editing commands', () => {
     expect(use('Page link')).toBe('It is [[waiting]] now\n\nLast');
     expect(use('Bold')).toBe('It is **waiting** now\n\nLast');
     expect(use('Status', 'waiting', 'Last')).toBe('It is waiting now\n\nLast{status:In progress|blue}');
+  });
+
+  it('puts a label after a drawing, a video or code instead of replacing it', () => {
+    const status = blocks.find((b) => b.name === 'Status')!;
+    const doc = toDoc('@[video](Tour)\n\nEnd'), chosen = EditorState.create({ doc, selection: NodeSelection.create(doc, 0) });
+    expect(write(chosen.apply(insert(chosen, status)).doc)).toBe('@[video](Tour)\n\n{status:In progress|blue}\n\nEnd');
+    const code = at('```js\nlet a\n```\n\nEnd', 'let a');
+    expect(write(code.apply(insert(code, status)).doc)).toBe('```js\nlet a\n```\n\n{status:In progress|blue}\n\nEnd');
+  });
+
+  it('puts the cursor after a new video, so typing does not replace it', () => {
+    const s = at('Text', ''), next = s.apply(insert(s, blocks.find((b) => b.name === 'Video')!));
+    expect(write(next.apply(next.tr.insertText('hello')).doc)).toMatch(/@\[video\]\(.+\)\n\nhello$/);
   });
 
   it('adds and removes rows and columns, and always keeps a heading row', () => {

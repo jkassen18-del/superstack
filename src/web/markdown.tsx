@@ -3,7 +3,7 @@ import { Boundary } from './Boundary';
 import { Chart } from './Chart';
 import { Diagram } from './Diagram';
 import { readInline, safeHref, wordsOf, type Piece } from './inline';
-import { parse, type Block } from './parse';
+import { overLimit, parse, type Block } from './parse';
 
 /**
  * Preview renderer. It builds React elements from a short list of blocks and never
@@ -57,9 +57,12 @@ const inline = (text: string, link: LinkRenderer) => group(readInline(text), ['h
 
 type Shared = { link: LinkRenderer; embed: EmbedRenderer; prefix?: string };
 
-export const Markdown = ({ body, ...shared }: { body: string } & Shared) => <Blocks blocks={parse(body)} {...shared} />;
+export const Markdown = ({ body, ...shared }: { body: string } & Shared) => {
+  const blocks = parse(body);
+  return <Blocks blocks={blocks} over={overLimit(blocks)} {...shared} />;
+};
 
-function Blocks({ blocks, link, embed, prefix }: { blocks: Block[] } & Shared) {
+function Blocks({ blocks, over, link, embed, prefix }: { blocks: Block[]; over: Set<Block> } & Shared) {
   const id = idMaker(prefix);
   const text = (value: string) => inline(value, link);
   const table = ([head, ...rest]: string[][], key?: string) => (
@@ -72,6 +75,7 @@ function Blocks({ blocks, link, embed, prefix }: { blocks: Block[] } & Shared) {
   );
   return blocks.map((b) => {
     const key = `b${b.from}`;
+    if (over.has(b) && 'rows' in b) return <div key={key}><p className="hint">This table is too large to show as a table.</p><pre tabIndex={0}><code>{b.rows.map((r) => r.join(' | ').trim()).filter(Boolean).join('\n')}</code></pre></div>;
     switch (b.type) {
       case 'code': return <pre key={key} tabIndex={0}><code>{b.text}</code></pre>;
       case 'diagram': return <Diagram key={key} source={b.text} title={b.title} />;
@@ -93,7 +97,7 @@ function Blocks({ blocks, link, embed, prefix }: { blocks: Block[] } & Shared) {
       }
       case 'details': return (
         <details key={key}><summary>{b.summary}</summary><div>
-          {b.text === undefined ? <Blocks blocks={b.blocks} link={link} embed={embed} prefix={`${prefix ?? ''}${key}-`} /> : <p>{b.text}</p>}
+          {b.text === undefined ? <Blocks blocks={b.blocks} over={over} link={link} embed={embed} prefix={`${prefix ?? ''}${key}-`} /> : <p>{b.text}</p>}
         </div></details>
       );
       case 'embed': return <div key={key}>{embed(b.kind, b.value)}</div>;

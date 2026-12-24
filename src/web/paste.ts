@@ -1,7 +1,8 @@
 import { Fragment, Slice, type Mark, type Node } from 'prosemirror-model';
 import { kinds } from './chart';
-import { closedOff, MAX_CELLS, schema, toNodes, widest } from './doc';
+import { closedOff, schema, toNodes } from './doc';
 import { COLOURS, safeHref, type Colour } from './inline';
+import { MAX_CELLS, MAX_DEPTH, widest } from './parse';
 
 /**
  * Turns copied web content into editor blocks. It reads an inert document and builds new blocks from an allow-list,
@@ -102,7 +103,7 @@ export function fromHtml(html: string): Node[] {
  * Content marked as copied from this editor. Any website can mark its own that way and set every value, so each block
  * is built again with checked values and without the notes on the Markdown it came from.
  */
-export function rebuilt(given: Fragment): Fragment {
+export function rebuilt(given: Fragment, depth = 0): Fragment {
   const line = (v: unknown) => (typeof v === 'string' ? v.replace(/[\r\n\0]+/g, ' ') : ''), full = (v: unknown) => (typeof v === 'string' ? v.replace(/\r|\0/g, '') : '');
   const one = <T,>(v: unknown, from: readonly T[], or: T) => (from.includes(v as T) ? (v as T) : or);
   const check: Record<string, (a: Record<string, unknown>) => Record<string, unknown>> = {
@@ -119,7 +120,26 @@ export function rebuilt(given: Fragment): Fragment {
     status: (a) => ({ label: line(a.label), colour: one(a.colour, COLOURS, 'grey' as Colour) }),
     page: (a) => ({ title: line(a.title), label: line(a.label) }),
   };
-  return Fragment.from(given.content.map((n) => (n.isText ? n : n.type.create(check[n.type.name]?.(n.attrs) ?? null, rebuilt(n.content), n.marks))));
+  const make = (n: Node, content: Fragment) => n.type.create(check[n.type.name]?.(n.attrs) ?? null, content, n.marks);
+  return Fragment.from(given.content.flatMap((n) => {
+    if (n.isText) return [n];
+    if (n.type !== N.details || depth < MAX_DEPTH) return [make(n, rebuilt(n.content, depth + (n.type === N.details ? 1 : 0)))];
+    // Blocks nested deeper than a page allows are laid out one after the other. A list of work, not a call for each level: there may be thousands.
+    const out: Node[] = [], todo = [n];
+    while (todo.length) {
+      const next = todo.pop()!;
+      if (next.type === N.details) for (let i = next.childCount - 1; i >= 0; i--) todo.push(next.child(i));
+      else out.push(make(next, rebuilt(next.content, depth)));
+    }
+    return out;
+  }));
+}
+
+/** A copied piece, built again. Its ends may be open no deeper than the content goes. */
+export function cleaned(slice: Slice): Slice {
+  const content = rebuilt(slice.content);
+  const deep = (side: 'firstChild' | 'lastChild') => { let n = 0; for (let at = content[side]; at && !at.isLeaf; at = at[side]) n++; return n; };
+  return new Slice(content, Math.min(slice.openStart, deep('firstChild')), Math.min(slice.openEnd, deep('lastChild')));
 }
 
 /** The words of copied blocks, for places that take only plain text. */
@@ -132,7 +152,7 @@ export function plainOf(given: Fragment): string {
     if (n.isTextblock) return words(n);
     return [n.attrs.summary ?? n.attrs.title, n.attrs.text ?? n.attrs.value, plainOf(n.content)].filter(Boolean).join('\n');
   });
-  return out.join(given.firstChild?.isInline ? '' : '\n\n');
+  return given.firstChild?.isInline ? out.join('') : out.join('\n\n').trimEnd();
 }
 
 /** Whether words or drawings would be lost if the blocks were made to fit in a list or a table. */

@@ -195,8 +195,14 @@ export function insert(state: EditorState, block: Block, from?: number): Transac
   if (from !== undefined) tr.delete(from, state.selection.to);
   const nodes = toNodes(block.before + block.sample + (block.after ?? '')).map((n) => n.type.create({ ...n.attrs, gap: 1 }, n.content)), node = nodes[0];
   if (node.type === N.paragraph) {
-    if (tr.selection.$from.parent.type === N.pre) return tr.insertText(block.sample);
     const { $from, $to, empty } = tr.selection, only = node.firstChild!;
+    if (closedOff($from.parent) || (tr.selection instanceof NodeSelection && closedOff(tr.selection.node))) {
+      // Code and drawings hold no labels or marks, so the new one starts a line after them.
+      if (from !== undefined && empty) return tr.insertText(block.sample);
+      const after = tr.selection instanceof NodeSelection ? tr.selection.to : $to.after();
+      tr.insert(after, N.paragraph.create(null, node.content));
+      return tr.setSelection(only.isText ? TextSelection.create(tr.doc, after + 1, after + 1 + only.nodeSize) : NodeSelection.create(tr.doc, after + 1)).scrollIntoView();
+    }
     if (!empty && from === undefined) {
       if (only.isText && $from.parent.inlineContent) return tr.addMark($from.pos, $to.pos, only.marks[0]).scrollIntoView();
       const words = $from.sameParent($to) && $from.parent.inlineContent ? tr.doc.textBetween($from.pos, $to.pos, ' ', (n) => n.attrs.label || n.attrs.title || '').trim() : '';
@@ -205,7 +211,8 @@ export function insert(state: EditorState, block: Block, from?: number): Transac
         tr.replaceWith($from.pos, $to.pos, only.type.create(only.type === N.page ? { title: words } : { ...only.attrs, label: words }));
         return tr.setSelection(NodeSelection.create(tr.doc, $from.pos)).scrollIntoView();
       }
-      tr.setSelection(TextSelection.near($to, -1));
+      if ($to.parent.inlineContent) tr.setSelection(TextSelection.create(tr.doc, $to.pos));
+      else return tr;
     }
     const at = tr.selection.from;
     tr.replaceWith(at, tr.selection.to, node.content);
@@ -223,7 +230,12 @@ export function insert(state: EditorState, block: Block, from?: number): Transac
   let hit = -1;
   node.descendants((n, p) => { if (hit < 0 && n.isText && n.text === block.sample) hit = pos + 1 + p; });
   if (hit >= 0) tr.setSelection(TextSelection.create(tr.doc, hit, hit + block.sample.length));
-  else if (node.isAtom) tr.setSelection(NodeSelection.create(tr.doc, pos));
+  else if (node.isAtom) {
+    // The cursor goes to the line after it, so the next words do not replace it.
+    const after = pos + node.nodeSize;
+    if (tr.doc.resolve(after).nodeAfter?.type !== N.paragraph) tr.insert(after, N.paragraph.create());
+    tr.setSelection(TextSelection.create(tr.doc, after + 1));
+  }
   else tr.setSelection(TextSelection.near(tr.doc.resolve(pos + 1)));
   return tr.scrollIntoView();
 }
