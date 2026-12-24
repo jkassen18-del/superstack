@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react';
-import { Avatar, Dialog, HistoryDialog, LevelPicker, ShareDialog, ThemeDialog } from './dialogs';
-import { Endpoint } from './ApiView';
+import { Avatar, Dialog, HistoryDialog, Level, LevelPicker, ShareDialog, ThemeDialog } from './dialogs';
+import { Endpoint, ImportDialog, TeamApis } from './ApiView';
 import { Boundary } from './Boundary';
 import { blocks, type Block } from './blocks';
 import { Comments, Labels } from './collab';
@@ -9,14 +9,10 @@ import { GraphView } from './GraphView';
 import { Icon, type IconName } from './icons';
 import { headings, Markdown, type LinkRenderer } from './markdown';
 import type { Page, Team, Visibility } from './sample';
-import { canEdit, canPublish, go, levels, useApp, writes } from './state';
+import { canEdit, canPublish, go, useApp, writes } from './state';
 
 const tone = (color: string) => ({ '--team': color }) as CSSProperties;
 const lead = (page: Page) => (page.body.split('\n').find((l) => /^[A-Z]/.test(l)) ?? '').replace(/\[\[([^\]|]+\|)?([^\]]+)\]\]/g, '$2').replace(/\{status:[^}]*\}|[*`]/g, '');
-
-const Level = ({ level, team }: { level: Visibility; team?: string }) => (
-  <span className="level" title={levels[level].about}><Icon name={level} size={14} />{level === 'team' && team ? team : levels[level].label}</span>
-);
 
 function PageList({ pages, showTeam }: { pages: Page[]; showTeam?: boolean }) {
   const { team } = useApp();
@@ -74,10 +70,18 @@ export function HomeView({ onSearch }: { onSearch: () => void }) {
   );
 }
 
-export function SiteView({ team }: { team: Team }) {
-  const { published, teams, setCreating } = useApp();
+export function SiteView({ team, section }: { team: Team; section?: 'api' }) {
+  const { published, teams, setCreating, apis: readable } = useApp();
+  const apis = readable.filter((api) => api.team === team.id);
   const [theme, setTheme] = useState(false);
-  const [tab, setTab] = useState<'overview' | 'pages' | 'graph'>('overview');
+  const [picked, setPicked] = useState<'overview' | 'pages' | 'graph'>('overview');
+  const [importing, setImporting] = useState(false);
+  const tab = section && apis.length ? section : picked;
+  /** The API section has its own address, so it can be linked to. */
+  const open = (next: typeof tab) => {
+    if (next !== 'api') setPicked(next);
+    if ((next === 'api') !== (tab === 'api')) go(next === 'api' ? `#apis-${team.id}` : `#d-${team.id}`);
+  };
   const mine = published.filter((x) => x.team === team.id);
   const guides = mine.filter((x) => x.guide);
   const news = team.news.filter((n) => mine.some((x) => x.id === n.page));
@@ -89,12 +93,13 @@ export function SiteView({ team }: { team: Team }) {
       </header>
       <div className="site-bar">
         <div role="group" aria-label={`${team.name} sections`}>
-          {(['overview', 'pages', 'graph'] as const).map((t) => <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)}>{{ overview: 'Overview', pages: 'All pages', graph: 'Graph' }[t]}</button>)}
+          {(['overview', 'pages', 'api', 'graph'] as const).filter((t) => t !== 'api' || apis.length).map((t) => <button key={t} aria-pressed={tab === t} onClick={() => open(t)}>{{ overview: 'Overview', pages: 'All pages', api: 'APIs', graph: 'Graph' }[t]}</button>)}
         </div>
         {team.role === 'owner' && <button className="button" onClick={() => setTheme(true)}><Icon name="palette" />Customise</button>}
-        {writes(team.role) && <button className="button primary" onClick={() => setCreating(team.id)}><Icon name="plus" />New page</button>}
+        {writes(team.role) && (tab === 'api' || !apis.length) && <button className={`button${tab === 'api' ? ' primary' : ''}`} onClick={() => setImporting(true)}><Icon name={tab === 'api' ? 'plus' : 'api'} />Add API</button>}
+        {writes(team.role) && tab !== 'api' && <button className="button primary" onClick={() => setCreating(team.id)}><Icon name="plus" />New page</button>}
       </div>
-      {team.role === 'none' && <p className="hint outside">You are not in {team.name}. You see only the pages this team has opened to everyone, or shared with you.</p>}
+      {team.role === 'none' && <p className="hint outside">You are not in {team.name}. You see only the pages and APIs this team has opened to everyone, or shared with you.</p>}
       {tab === 'overview' && (
         <div className="split">
           <section><h2>Guides</h2>
@@ -108,8 +113,10 @@ export function SiteView({ team }: { team: Team }) {
           </section>
         </div>
       )}
+      {tab === 'api' && <TeamApis apis={apis} />}
       {tab === 'pages' && <section><PageList pages={mine} /></section>}
       {tab === 'graph' && <section className="site-graph"><GraphView pages={mine} teams={teams} label={`Pages in ${team.name}`} /></section>}
+      {importing && <ImportDialog team={team} onClose={() => setImporting(false)} />}
       {theme && <ThemeDialog team={team} onClose={() => setTheme(false)} />}
     </div>
   );
@@ -123,7 +130,7 @@ function keepInside(e: SyntheticEvent<HTMLElement>) {
   el.style.setProperty('--shift', `${Math.min(0, room)}px`);
 }
 
-function useDoc() {
+function useDoc(home: string) {
   const { byTitle, team } = useApp();
   const link: LinkRenderer = (title, label, key) => {
     const to = byTitle(title);
@@ -135,7 +142,7 @@ function useDoc() {
       </span>
     );
   };
-  return (body: string) => <Markdown body={body} link={link} embed={(kind, value) => (kind === 'api' ? <Endpoint value={value} /> : <Video title={value} />)} />;
+  return (body: string) => <Markdown body={body} link={link} embed={(kind, value) => (kind === 'api' ? <Endpoint value={value} home={home} /> : <Video title={value} />)} />;
 }
 
 function Video({ title }: { title: string }) {
@@ -150,7 +157,7 @@ function Video({ title }: { title: string }) {
 
 export function PageView({ page }: { page: Page }) {
   const app = useApp();
-  const doc = useDoc();
+  const doc = useDoc(page.team);
   const team = app.team(page.team);
   const [open, setOpen] = useState<'share' | 'history' | 'export' | 'publish'>();
   const editable = canEdit(page, team);
@@ -197,7 +204,7 @@ export function PageView({ page }: { page: Page }) {
         {local.length > 1 && <section><h2>Nearby pages</h2><div className="local"><GraphView pages={local} teams={app.teams} focus={page.id} label="Pages linked to this one" /></div></section>}
         <section><h2>Linked from</h2>{back.length ? <ul>{back.map((b) => <li key={b.id}><a href={`#p-${b.id}`}><i style={{ background: app.team(b.team).color }} />{b.title}</a></li>)}</ul> : <p>No pages link here yet.</p>}</section>
       </aside>
-      {open === 'share' && <ShareDialog page={page} team={team} onClose={close} />}
+      {open === 'share' && <ShareDialog page={page} team={team} onSave={(change) => app.changePage(page.id, change)} onClose={close} />}
       {open === 'history' && <HistoryDialog page={page} editable={editable && canPublish(page.visibility, team)} onClose={close} preview={doc} />}
       {open === 'publish' && <PublishDialog page={page} team={team} body={page.body} title={page.title} onClose={close} />}
       {open === 'export' && (
@@ -236,7 +243,7 @@ function caret(el: HTMLTextAreaElement, index: number) {
 
 export function EditView({ page }: { page: Page }) {
   const app = useApp();
-  const doc = useDoc();
+  const doc = useDoc(page.team);
   const team = app.team(page.team);
   const kept = app.work[page.id];
   const [title, setTitle] = useState(kept?.title ?? (page.title === 'Untitled' ? '' : page.title));

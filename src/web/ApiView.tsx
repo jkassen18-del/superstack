@@ -1,31 +1,48 @@
 import { useMemo, useRef, useState } from 'react';
-import { Dialog } from './dialogs';
+import { Dialog, Level, ShareDialog } from './dialogs';
 import { Icon } from './icons';
-import { buildRequest, MAX_SPEC, problems, snippets, type Api, type Field, type Operation, type Param, type Reply } from './openapi';
-import { go, useApp } from './state';
+import { buildRequest, MAX_SPEC, problems, snippets, type Field, type Operation, type Param, type Reply } from './openapi';
+import type { Team, Visibility } from './sample';
+import { canEdit, canPublish, go, levels, useApp, type TeamApi } from './state';
 
 const Method = ({ name }: { name: string }) => <span className="method" data-method={name}>{name}</span>;
 const keyOf = (q: Param) => `${q.in} ${q.name}`;
 interface Sent { values: Record<string, string>; body: string; reply: Reply; url: string; op: Operation }
 
-/** An endpoint shown inside a page, linked to its reference. */
-export function Endpoint({ value }: { value: string }) {
+/** An endpoint shown inside a page, linked to its reference. The page's own team wins when two APIs share a path. */
+export function Endpoint({ value, home }: { value: string; home: string }) {
   const { apis } = useApp();
   const [method, path] = value.trim().split(/\s+/);
-  const op = apis.flatMap((a) => a.operations).find((o) => o.method === method?.toUpperCase() && o.path === path);
-  if (!op) return <p className="endpoint missing"><code>{value}</code><small>This endpoint is not in the API reference.</small></p>;
+  const op = [...apis].sort((a, b) => Number(b.team === home) - Number(a.team === home)).flatMap((a) => a.operations).find((o) => o.method === method?.toUpperCase() && o.path === path);
+  if (!op) return <p className="endpoint missing"><code>{value}</code><small>This endpoint does not exist, or you cannot open it.</small></p>;
   return <a className="endpoint" href={`#a-${op.id}`}><Method name={op.method} /><code>{op.path}</code><small>{op.summary}</small><Icon name="chevron" /></a>;
 }
 
-export function ApiView({ operation }: { operation?: Operation }) {
-  const { apis } = useApp();
-  const [picked, setPicked] = useState(apis[0].id);
+const plural = (n: number) => `${n} endpoint${n === 1 ? '' : 's'}`;
+
+function ApiList({ apis }: { apis: TeamApi[] }) {
+  const { team } = useApp();
+  return (
+    <ul className="page-list api-list">
+      {apis.map((api) => (
+        <li key={api.id}><a href={`#api-${api.id}`}>
+          <i style={{ background: team(api.team).color }} /><strong>{api.title}</strong>
+          <Level level={api.visibility} team={team(api.team).name} /><small>{plural(api.operations.length)}</small>
+        </a></li>
+      ))}
+    </ul>
+  );
+}
+
+/** The API section of one team site. The site shows it only when there is an API the reader can open. */
+export const TeamApis = ({ apis }: { apis: TeamApi[] }) => <section><ApiList apis={apis} /></section>;
+
+export function ApiView({ api, operation }: { api: TeamApi; operation?: Operation }) {
+  const { apis, team } = useApp();
   const [filter, setFilter] = useState('');
-  const [importing, setImporting] = useState(false);
   const [sent, setSent] = useState<Sent[]>([]);
-  const api = apis.find((a) => (operation ? a.operations.includes(operation) : a.id === picked)) ?? apis[0];
-  const [server, setServer] = useState<Record<string, string>>({});
-  const base = server[api.id] ?? api.servers[0];
+  const [server, setServer] = useState(api.servers[0]);
+  const siblings = apis.filter((a) => a.team === api.team);
   const q = filter.trim().toLowerCase();
   const groups = useMemo(() => {
     const by = new Map<string, Operation[]>();
@@ -35,28 +52,35 @@ export function ApiView({ operation }: { operation?: Operation }) {
   return (
     <div className="api" data-open={!!operation}>
       <aside aria-label="Endpoints">
-        {apis.length > 1 ? <select aria-label="API" value={api.id} onChange={(e) => { setPicked(e.target.value); go('#api'); }}>{apis.map((a) => <option key={a.id} value={a.id}>{a.title}</option>)}</select> : <a className="api-name" href="#api">{api.title}</a>}
+        <a className="up" href={`#apis-${api.team}`}><Icon name="chevron" />{team(api.team).name} APIs</a>
+        {siblings.length > 1 ? <select aria-label="API" value={api.id} onChange={(e) => go(`#api-${e.target.value}`)}>{siblings.map((a) => <option key={a.id} value={a.id}>{a.title}</option>)}</select> : <a className="api-name" href={`#api-${api.id}`}>{api.title}</a>}
         <input type="search" aria-label="Filter endpoints" placeholder="Filter endpoints" value={filter} onChange={(e) => setFilter(e.target.value)} />
         <nav aria-label="Endpoints">
           {groups.map(([tag, ops]) => <section key={tag}><h2>{tag}</h2><ul>{ops.map((o) => <li key={o.id}><a href={`#a-${o.id}`} aria-current={o === operation ? 'page' : undefined}><Method name={o.method} /><span>{o.summary}</span></a></li>)}</ul></section>)}
           {!groups.length && <p className="hint">No endpoint matches “{filter}”.</p>}
         </nav>
-        <button className="button" onClick={() => setImporting(true)}><Icon name="plus" />Import OpenAPI</button>
       </aside>
-      {operation ? <OperationView key={operation.id} op={operation} server={base} sent={sent} onSend={(s) => setSent((all) => [s, ...all].slice(0, 6))} onServer={(s) => setServer({ ...server, [api.id]: s })} servers={api.servers} /> : <Overview api={api} />}
-      {importing && <ImportDialog onClose={() => setImporting(false)} onDone={(a) => { setPicked(a.id); setFilter(''); }} />}
+      {operation ? <OperationView key={operation.id} op={operation} home={`#api-${api.id}`} server={server} sent={sent} onSend={(s) => setSent((all) => [s, ...all].slice(0, 6))} onServer={setServer} servers={api.servers} /> : <Overview api={api} />}
     </div>
   );
 }
 
-function Overview({ api }: { api: Api }) {
+function Overview({ api }: { api: TeamApi }) {
+  const app = useApp();
+  const team = app.team(api.team);
+  const [sharing, setSharing] = useState(false);
+  const editable = canEdit(api, team) && canPublish(api.visibility, team);
   return (
     <div className="api-doc overview">
       <h1>{api.title}</h1>
-      {api.version && <p className="hint">Version: {api.version}</p>}
+      <div className="api-meta">
+        <Level level={api.visibility} team={team.name} />{api.version && <small>Version: {api.version}</small>}
+        {editable && <><button className="button" onClick={() => setSharing(true)}><Icon name="share" />Share</button><button className="text-button" onClick={() => app.removeApi(api)}>Remove</button></>}
+      </div>
       <p className="intro">{api.about}</p>
       <table className="endpoints"><thead><tr><th scope="col">Endpoint</th><th scope="col">What it does</th></tr></thead>
         <tbody>{api.operations.map((o) => <tr key={o.id}><td><a href={`#a-${o.id}`}><Method name={o.method} /><code>{o.path}</code></a></td><td>{o.summary}</td></tr>)}</tbody></table>
+      {sharing && <ShareDialog page={api} team={team} onSave={(change) => app.changeApi(api.id, change)} onClose={() => setSharing(false)} />}
     </div>
   );
 }
@@ -65,7 +89,7 @@ const Fields = ({ rows }: { rows: Field[] }) => (
   <dl className="fields">{rows.map((f) => <div key={f.name}><dt><code>{f.name}</code>{f.required && <em>required</em>}</dt><dd><small>{f.type}</small>{f.about && <p>{f.about}</p>}</dd></div>)}</dl>
 );
 
-function OperationView({ op, server, servers, sent, onSend, onServer }: { op: Operation; server: string; servers: string[]; sent: Sent[]; onSend: (s: Sent) => void; onServer: (s: string) => void }) {
+function OperationView({ op, home, server, servers, sent, onSend, onServer }: { op: Operation; home: string; server: string; servers: string[]; sent: Sent[]; onSend: (s: Sent) => void; onServer: (s: string) => void }) {
   const { notify } = useApp();
   const last = sent.find((s) => s.op.id === op.id);
   const [values, setValues] = useState<Record<string, string>>(() => last?.values ?? Object.fromEntries(op.params.map((q) => [keyOf(q), q.example])));
@@ -91,7 +115,7 @@ function OperationView({ op, server, servers, sent, onSend, onServer }: { op: Op
   return (
     <>
       <div className="api-doc">
-        <a className="back" href="#api">All endpoints</a>
+        <a className="back" href={home}>All endpoints</a>
         <h1>{op.summary}</h1>
         <p className="address"><Method name={op.method} /><code>{op.path}</code></p>
         {op.about && <p className="intro">{op.about}</p>}
@@ -132,16 +156,18 @@ function OperationView({ op, server, servers, sent, onSend, onServer }: { op: Op
 
 const Status = ({ code }: { code: string }) => <span className="status" data-color={{ 2: 'green', 3: 'blue', 4: 'amber', 5: 'red' }[code[0]] ?? 'grey'}>{code}</span>;
 
-function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone: (api: Api) => void }) {
+export function ImportDialog({ team, onClose }: { team: Team; onClose: () => void }) {
   const { addApi, notify } = useApp();
+  const [level, setLevel] = useState<Visibility>('team');
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const load = (source: string) => {
-    try { const api = addApi(source); onDone(api); notify(`Imported ${api.operations.length} endpoint${api.operations.length === 1 ? '' : 's'}`); onClose(); go('#api'); } catch (e) { setError(e instanceof RangeError ? 'This specification is nested too deeply to show.' : (e as Error).message); }
+    try { const api = addApi(source, team, level); notify(`Imported ${plural(api.operations.length)} into ${team.name}`); onClose(); go(`#api-${api.id}`); } catch (e) { setError(e instanceof RangeError ? 'This specification is nested too deeply to show.' : (e as Error).message); }
   };
   return (
-    <Dialog title="Import an OpenAPI specification" onClose={onClose}>
-      <label className="field">Choose a .json file<input type="file" accept=".json,application/json" onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; if (f.size > MAX_SPEC) return setError('This file is over 1 MB. Split it into smaller specifications.'); load(await f.text()); }} /></label>
+    <Dialog title={`Add an API to ${team.name}`} onClose={onClose}>
+      <label className="field">Who can read it<select value={level} onChange={(e) => setLevel(e.target.value as Visibility)}>{(Object.keys(levels) as Visibility[]).filter((l) => canPublish(l, team)).map((l) => <option key={l} value={l}>{l === 'team' ? `Everyone in ${team.name}` : levels[l].label}</option>)}</select></label>
+      <label className="field">OpenAPI file, in JSON<input type="file" accept=".json,application/json" onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; if (f.size > MAX_SPEC) return setError('This file is over 1 MB. Split it into smaller specifications.'); load(await f.text()); }} /></label>
       <label className="field">Or paste it here<textarea rows={8} value={text} spellCheck={false} placeholder='{ "openapi": "3.1.0", … }' onChange={(e) => { setText(e.target.value); setError(''); }} /></label>
       {error && <p className="errors" role="alert">{error}</p>}
       <p className="hint">Read in your browser and kept until you reload. References to other files are ignored.</p>

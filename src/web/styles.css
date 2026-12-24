@@ -302,6 +302,9 @@ select { min-height: 38px; width: 100%; padding: 0 9px; border: 1px solid var(--
 .method { flex: none; width: 46px; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; --c: #5c5c5c; color: light-dark(color-mix(in oklab, var(--c) 88%, #000), color-mix(in oklab, var(--c) 45%, #fff)); }
 .method[data-method='GET'] { --c: #1f5eff; } .method[data-method='POST'] { --c: #0b7a53; } .method:is([data-method='PUT'], [data-method='PATCH']) { --c: #a85a00; } .method[data-method='DELETE'] { --c: #c22f2f; }
 .api .method { width: 52px; }
+.up { display: flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 4px; border-radius: 6px; color: var(--soft); } .up:hover { color: var(--ink); } .up .icon { transform: rotate(180deg); }
+.api-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 12px; }
+.api-list small { width: 92px; text-align: right; } .api-list .level { width: 112px; }
 .api-doc { padding: 26px 36px 64px; max-width: 760px; }
 .api-doc.overview { grid-column: 2 / -1; max-width: 860px; }
 .api-doc h1 { font-size: clamp(26px, 3vw, 34px); font-weight: 600; letter-spacing: -.035em; line-height: 1.1; }

@@ -1,16 +1,16 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { sampleSpec } from './api-sample';
+import { sampleApis } from './api-sample';
 import { templates, type Template } from './blocks';
 import { parseSpec, type Api } from './openapi';
 import { me, pages as samplePages, teams as sampleTeams, type Page, type Role, type Team, type Visibility } from './sample';
 
 /** Hash routes keep the preview on one static file. Real paths (`/d/<team>`) come with OFF-146. */
-export type Route = { view: 'home' | 'graph' | 'drafts' | 'api' | 'missing' } | { view: 'site' | 'page' | 'edit' | 'operation'; id: string };
+export type Route = { view: 'home' | 'graph' | 'drafts' | 'missing' } | { view: 'site' | 'page' | 'edit' | 'team-apis' | 'reference' | 'operation'; id: string };
 
 export function parseRoute(hash: string): Route {
-  const found = /^#(d|p|e|a)-([a-z0-9-]+)$/.exec(hash);
-  if (found) return { view: ({ d: 'site', p: 'page', e: 'edit', a: 'operation' } as const)[found[1] as 'd' | 'p' | 'e' | 'a'], id: found[2] };
-  return { view: (['graph', 'drafts', 'api'] as const).find((view) => hash === `#${view}`) ?? (/^#(?!home$|h-)./.test(hash) ? 'missing' : 'home') };
+  const found = /^#(d|p|e|a|apis|api)-([a-z0-9-]+)$/.exec(hash);
+  if (found) return { view: ({ d: 'site', p: 'page', e: 'edit', a: 'operation', apis: 'team-apis', api: 'reference' } as const)[found[1] as 'd' | 'p' | 'e' | 'a' | 'apis' | 'api'], id: found[2] };
+  return { view: (['graph', 'drafts'] as const).find((view) => hash === `#${view}`) ?? (/^#(?!home$|h-)./.test(hash) ? 'missing' : 'home') };
 }
 /** Puts focus somewhere useful when the control that had it has gone. */
 export const focusSoon = (selector: string, always = false) => requestAnimationFrame(() => {
@@ -29,10 +29,20 @@ export const levels: Record<Visibility, { label: string; about: string }> = {
   private: { label: 'Private', about: 'You and people you share with' },
 };
 
-const sampleApi = parseSpec(sampleSpec, 'superstack');
+/** An API belongs to one team and is read by the same rules as a page. */
+export interface TeamApi extends Api { team: string; visibility: Visibility; author: string; shares?: string[] }
+
+export const startApis: TeamApi[] = sampleApis.map(({ spec, id, ...access }) => ({ ...parseSpec(spec, id), ...access }));
+
+/** Reads a specification into a team's API section, or explains why it may not. */
+export function newApi(source: string, id: string, team: Team, visibility: Visibility): TeamApi {
+  if (!writes(team.role)) throw new Error(`Only owners and editors of ${team.name} can add an API to it.`);
+  if (!canPublish(visibility, team)) throw new Error('Only a team owner can make an API public.');
+  return { ...parseSpec(source, id), team: team.id, visibility, author: me };
+}
 
 function useStore() {
-  const [apis, setApis] = useState<Api[]>([sampleApi]);
+  const [allApis, setApis] = useState<TeamApi[]>(startApis);
   /** Search text while the palette is open. */
   const [find, setFind] = useState<string>();
   /** Team preselected while the template picker is open. */
@@ -76,22 +86,30 @@ function useStore() {
     notify('Draft discarded', () => { setPages((all) => [...all, page]); notify('Draft restored'); go(`#p-${page.id}`); });
   }, [notify]);
 
-  const addApi = useCallback((source: string) => {
-    const api = parseSpec(source, `import-${Date.now().toString(36)}`);
+  const addApi = useCallback((source: string, team: Team, visibility: Visibility) => {
+    const api = newApi(source, `import-${Date.now().toString(36)}`, team, visibility);
     setApis((all) => [...all, api]);
     return api;
   }, []);
+  const changeApi = useCallback((id: string, change: Pick<TeamApi, 'visibility' | 'shares'>) =>
+    setApis((all) => all.map((api) => (api.id === id ? { ...api, ...change } : api))), []);
+  const removeApi = useCallback((api: TeamApi) => {
+    setApis((all) => all.filter((x) => x.id !== api.id));
+    go(`#apis-${api.team}`);
+    notify(`${api.title} removed`, () => { setApis((all) => [...all, api]); notify('API restored'); go(`#api-${api.id}`); });
+  }, [notify]);
 
   return useMemo(() => {
     const team = (id: string) => teams.find((t) => t.id === id)!;
     // Everything on screen starts from this list, so a hidden page is missing from every view.
     const pages = all.filter((page) => canRead(page, team(page.team).role));
     const published = pages.filter((page) => !page.draftFrom);
+    const apis = allApis.filter((api) => canRead(api, team(api.team).role));
     return {
-      pages, published, drafts: pages.filter((page) => page.draftFrom), teams, toast, notify, changePage, changeTeam, publish, create, discard, work, keep, apis, addApi, find, setFind, creating, setCreating, team,
+      pages, published, drafts: pages.filter((page) => page.draftFrom), teams, toast, notify, changePage, changeTeam, publish, create, discard, work, keep, apis, addApi, changeApi, removeApi, find, setFind, creating, setCreating, team,
       byTitle: (title: string) => published.find((page) => page.title.toLowerCase() === title.toLowerCase()),
     };
-  }, [all, teams, toast, notify, changePage, changeTeam, publish, create, discard, work, keep, apis, addApi, find, creating]);
+  }, [all, teams, toast, notify, changePage, changeTeam, publish, create, discard, work, keep, allApis, addApi, changeApi, removeApi, find, creating]);
 }
 
 const Store = createContext<ReturnType<typeof useStore> | null>(null);
@@ -101,8 +119,9 @@ export const useApp = () => useContext(Store)!;
 /** These mirror decision 0003 for display only. The server decides. */
 export const writes = (role: Role) => role === 'owner' || role === 'editor';
 /** Company and public pages are open to every member. Team pages need a role there; private pages are the author's. A share adds a reader. */
-export const canRead = (page: Page, role: Role, who = me) =>
+type Access = Pick<Page, 'visibility' | 'author' | 'shares'>;
+export const canRead = (page: Access, role: Role, who = me) =>
   page.visibility === 'public' || page.visibility === 'company' || !!page.shares?.includes(who)
   || (page.visibility === 'team' ? role !== 'none' : page.author === who);
-export const canEdit = (page: Page, team: Team) => writes(team.role) && (page.visibility !== 'private' || page.author === me);
+export const canEdit = (page: Access, team: Team) => writes(team.role) && (page.visibility !== 'private' || page.author === me);
 export const canPublish = (level: Visibility, team: Team) => level !== 'public' || team.role === 'owner';

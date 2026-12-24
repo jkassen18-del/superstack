@@ -12,8 +12,8 @@ A self-hosted documentation and knowledge platform: a main hub and one site per
 team (`/d/<team>`), Markdown pages with versions, wiki links and videos, page
 visibility and roles, sign-in with MFA and later SSO, permission-aware search
 and graph, PDF/DOCX/XLSX export, a remote MCP server whose writes are drafts, an
-API reference with OpenAPI import and a request console, and page comments,
-labels, watching and templates.
+API section on team sites with OpenAPI import and a request console, and page
+comments, labels, watching and templates.
 
 ## Access
 
@@ -24,6 +24,9 @@ Access follows the department (team). Decision 0003 holds the full rules.
   with them by name.
 - Private pages are for their author and the people the author shares them with.
   Team owners and admins cannot read them.
+- APIs live only on their team's site and follow the same rules as its pages. The
+  API section appears when the reader can open at least one. Only that team's
+  owners and editors can add an API.
 - Only signed-in people who can read a page may comment on it. Public visitors
   never see comments.
 - The API console sends requests from the user's browser only, never through our

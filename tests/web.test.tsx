@@ -1,10 +1,14 @@
+import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { blocks, templates } from '../src/web/blocks';
 import { edgesOf, layout, linkTitles } from '../src/web/graph';
 import { headings, Markdown, safeHref } from '../src/web/markdown';
 import { pages, teams, type Page, type Role, type Visibility } from '../src/web/sample';
-import { canEdit, canRead, parseRoute } from '../src/web/state';
+import { Endpoint } from '../src/web/ApiView';
+import { sampleSpec } from '../src/web/api-sample';
+import { canEdit, canRead, newApi, parseRoute, startApis, StoreProvider } from '../src/web/state';
+import { SiteView } from '../src/web/views';
 
 const render = (body: string) =>
   renderToStaticMarkup(<Markdown body={body} link={(t, label, key) => <a key={key} href={`#${t}`}>{label}</a>} embed={(kind, value) => <i>{kind}: {value}</i>} />);
@@ -109,7 +113,62 @@ describe('who can read a page', () => {
   });
 });
 
+describe('team APIs', () => {
+  const team = (id: string) => teams.find((t) => t.id === id)!;
+  const as = (role: Role) => ({ ...team('design'), role });
+  const spec = JSON.stringify(sampleSpec);
+  const inApp = (node: ReactNode) => renderToStaticMarkup(<StoreProvider>{node}</StoreProvider>);
+
+  it('puts an imported API in the chosen team at the chosen level', () => {
+    expect(newApi(spec, 'x', as('editor'), 'team')).toMatchObject({ id: 'x', team: 'design', visibility: 'team' });
+    expect(newApi(spec, 'x', as('owner'), 'public').visibility).toBe('public');
+  });
+
+  it.each(['viewer', 'none'] as const)('refuses an import from a %s', (role) => {
+    for (const level of ['public', 'company', 'team', 'private'] as const) expect(() => newApi(spec, 'x', as(role), level)).toThrow(/Only owners and editors/);
+  });
+
+  it('refuses a public import from an editor', () => {
+    expect(() => newApi(spec, 'x', as('editor'), 'public')).toThrow(/Only a team owner/);
+  });
+
+  it('hides restricted APIs of other teams', () => {
+    const seen = startApis.filter((api) => canRead(api, team(api.team).role)).map((api) => api.id);
+    expect(seen).toEqual(['superstack', 'deploys', 'leave', 'expenses']);
+  });
+
+  it('gives a team site an API section only when the reader can open one of its APIs', () => {
+    const site = (id: string, section?: 'api') => inApp(<SiteView team={team(id)} section={section} />);
+    expect(site('finance')).toContain('>APIs</button>');
+    const finance = site('finance', 'api');
+    expect(finance).toContain('Expenses API');
+    expect(finance).not.toMatch(/Payroll|Leave API|Super Stack API/);
+    for (const section of [undefined, 'api'] as const) expect(site('operations', section)).not.toMatch(/>APIs<|Supplier contracts/);
+  });
+
+  it('offers adding an API to editors and not to outsiders', () => {
+    expect(inApp(<SiteView team={team('design')} />)).toContain('Add API');
+    expect(inApp(<SiteView team={team('finance')} section="api" />)).not.toContain('Add API');
+  });
+
+  it('shows an endpoint of a hidden API exactly like one that does not exist', () => {
+    const at = (value: string) => inApp(<Endpoint value={value} home="finance" />).replace(value, '');
+    expect(at('GET /runs')).toBe(at('GET /nowhere'));
+    expect(at('GET /claims')).toContain('#a-expenses-');
+  });
+
+  it('finds an endpoint of another team that the reader can open', () => {
+    expect(inApp(<Endpoint value="GET /health" home="finance" />)).toContain('#a-superstack-');
+  });
+});
+
 describe('addresses', () => {
+  it('opens team API sections and single APIs', () => {
+    expect(parseRoute('#apis-finance')).toEqual({ view: 'team-apis', id: 'finance' });
+    expect(parseRoute('#api-expenses')).toEqual({ view: 'reference', id: 'expenses' });
+    expect(parseRoute('#api').view).toBe('missing');
+  });
+
   it('sends unknown addresses to the not found page', () => {
     expect(parseRoute('#zzz').view).toBe('missing');
     expect(parseRoute('').view).toBe('home');

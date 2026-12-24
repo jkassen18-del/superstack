@@ -39,3 +39,31 @@ export const sampleSpec = {
     },
   },
 };
+
+const get = (operationId: string, tag: string, summary: string, properties: object) => ({ get: { operationId, tags: [tag], summary, responses: { 200: { description: 'Found', ...json({ type: 'object', properties }) } } } });
+const invented = (title: string, description: string, host: string, paths: object) => ({
+  openapi: '3.1.0', info: { title, version: '1', description }, servers: [{ url: `https://${host}.example.com/v1` }], security: [{ signIn: [] }], paths,
+});
+const deploys = invented('Deploys API', 'See what is running where, and start a rollback.', 'deploys', {
+  '/deploys': get('listDeploys', 'Deploys', 'List recent deploys', { id: { type: 'string', example: 'd-1042' }, state: { enum: ['live', 'rolled_back', 'failed'], description: 'Where it ended up' } }),
+  '/deploys/{id}/rollback': { post: { operationId: 'rollBack', tags: ['Deploys'], summary: 'Roll back a deploy', parameters: [{ name: 'id', in: 'path', required: true, description: 'Deploy ID', schema: { type: 'string', example: 'd-1042' } }], responses: { 202: { description: 'Rollback started', ...json({ type: 'object', properties: { state: { type: 'string', example: 'rolling_back' } } }) } } } },
+});
+const expenses = invented('Expenses API', 'Send expense claims and check whether they were paid.', 'expenses', {
+  '/claims': {
+    ...get('listClaims', 'Claims', 'List your claims', { id: { type: 'string', example: 'c-318' }, status: { enum: ['paid', 'waiting', 'returned'] } }),
+    post: { operationId: 'createClaim', tags: ['Claims'], summary: 'Send a claim', requestBody: { required: true, ...json({ type: 'object', required: ['amount', 'reason'], properties: { amount: { type: 'number', example: 42.5 }, reason: { type: 'string', example: 'Train to a client visit' } } }) }, responses: { 201: { description: 'Claim sent', ...json({ type: 'object', properties: { id: { type: 'string', example: 'c-319' }, status: { type: 'string', example: 'waiting' } } }) } } },
+  },
+});
+const leave = invented('Leave API', 'Read who is away, for calendars and rotas.', 'leave', { '/away': get('listAway', 'Leave', 'List who is away', { name: { type: 'string', example: 'Tomas Varga' }, until: { type: 'string', format: 'date', example: '2027-01-04' } }) });
+/** Restricted samples: the preview must never show these. */
+const payroll = invented('Payroll API', 'Salary runs.', 'payroll', { '/runs': get('listRuns', 'Payroll', 'List salary runs', { month: { type: 'string', example: '2026-12' } }) });
+const suppliers = invented('Supplier contracts API', 'Contract terms.', 'suppliers', { '/contracts': get('listContracts', 'Contracts', 'List supplier contracts', { id: { type: 'string', example: 's-7' } }) });
+
+export const sampleApis = [
+  { spec: sampleSpec, id: 'superstack', team: 'engineering', visibility: 'public', author: 'Noor Ellis' },
+  { spec: deploys, id: 'deploys', team: 'engineering', visibility: 'team', author: 'Jonas Lindqvist' },
+  { spec: leave, id: 'leave', team: 'people', visibility: 'company', author: 'Amara Osei' },
+  { spec: expenses, id: 'expenses', team: 'finance', visibility: 'company', author: 'Leila Haddad' },
+  { spec: payroll, id: 'payroll', team: 'finance', visibility: 'team', author: 'Leila Haddad' },
+  { spec: suppliers, id: 'suppliers', team: 'operations', visibility: 'private', author: 'Tomas Varga' },
+] as const;

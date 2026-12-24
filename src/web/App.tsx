@@ -33,9 +33,12 @@ function Shell() {
   const { find, setFind, creating, setCreating } = app;
   const [menu, setMenu] = useState(false);
   const page = route.view === 'page' || route.view === 'edit' ? app.pages.find((x) => x.id === route.id) : undefined;
-  const siteId = route.view === 'site' ? route.id : page?.team;
+  const api = app.apis.find((x) => (route.view === 'reference' ? x.id === route.id : route.view === 'operation' && x.operations.some((op) => op.id === route.id)));
+  const siteId = route.view === 'site' || route.view === 'team-apis' ? route.id : page?.team ?? api?.team;
   const site = app.teams.find((t) => t.id === siteId);
-  const operation = route.view === 'operation' ? app.apis.flatMap((api) => api.operations).find((op) => op.id === route.id) : undefined;
+  const operation = route.view === 'operation' ? api?.operations.find((op) => op.id === route.id) : undefined;
+  const hasApis = app.apis.some((x) => x.team === siteId);
+  const inApis = hasApis && (route.view === 'team-apis' || !!api);
   const closePalette = useCallback(() => setFind(undefined), [setFind]);
 
   useEffect(() => {
@@ -54,11 +57,11 @@ function Shell() {
     return () => wide.removeEventListener('change', close);
   }, []);
   const mine = app.teams.filter((t) => t.role !== 'none'), others = app.teams.filter((t) => t.role === 'none');
-  const name = page?.title ?? site?.name ?? operation?.summary ?? { home: 'Home', graph: 'Graph', drafts: 'Drafts', api: 'API', operation: 'Not found', missing: 'Not found', site: 'Not found', page: 'Not found', edit: 'Not found' }[route.view];
+  const name = page?.title ?? operation?.summary ?? api?.title ?? (site && (inApis ? `${site.name} APIs` : site.name)) ?? ({ home: 'Home', graph: 'Graph', drafts: 'Drafts' } as Record<string, string>)[route.view] ?? 'Not found';
   useEffect(() => { document.title = `${name} | Super Stack`; }, [name]);
 
-  const nav = (hash: string, label: string, icon: 'home' | 'graph' | 'drafts' | 'api', count?: number) => (
-    <a href={hash} aria-current={route.view === icon || (icon === 'api' && operation) ? 'page' : undefined}><Icon name={icon === 'drafts' ? 'draft' : icon} />{label}{!!count && <small>{count}</small>}</a>
+  const nav = (hash: string, label: string, icon: 'home' | 'graph' | 'drafts', count?: number) => (
+    <a href={hash} aria-current={route.view === icon ? 'page' : undefined}><Icon name={icon === 'drafts' ? 'draft' : icon} />{label}{!!count && <small>{count}</small>}</a>
   );
   return (
     <div className="app" data-menu={menu} style={{ '--team': site?.color ?? '#1f5eff' } as CSSProperties}>
@@ -73,16 +76,16 @@ function Shell() {
         <a className="brand" href="#home"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1.500 18.500 6 10 10.500 1.500 6z" fill="currentColor" /><path d="m1.500 10 8.500 4.500L18.500 10M1.500 14l8.500 4.500 8.500-4.500" fill="none" stroke="currentColor" strokeWidth="1.700" /></svg>Super Stack</a>
         <button className="find" onClick={() => setFind('')}><Icon name="search" />Search<kbd>⌘K</kbd></button>
         <nav aria-label="Main">
-          {nav('#home', 'Home', 'home')}{nav('#graph', 'Graph', 'graph')}{nav('#api', 'API', 'api')}{nav('#drafts', 'Drafts', 'drafts', app.drafts.length)}
+          {nav('#home', 'Home', 'home')}{nav('#graph', 'Graph', 'graph')}{nav('#drafts', 'Drafts', 'drafts', app.drafts.length)}
         </nav>
         <nav aria-label="Team sites" className="sites">
           {([['Your teams', mine], ['Other teams', others]] as const).map(([heading, list]) => !!list.length && <section key={heading}>
             <h2>{heading}</h2>
             {list.map((t) => (
               <div key={t.id}>
-                <a href={`#d-${t.id}`} aria-current={route.view === 'site' && route.id === t.id ? 'page' : undefined}><i style={{ background: t.color }} />{t.name}</a>
+                <a href={`#d-${t.id}`} aria-current={(route.view === 'site' || (route.view === 'team-apis' && !hasApis)) && route.id === t.id ? 'page' : undefined}><i style={{ background: t.color }} />{t.name}</a>
                 {t.id === siteId && (
-                  <ul>{app.published.filter((x) => x.team === t.id).map((x) => <li key={x.id}><a href={`#p-${x.id}`} aria-current={page?.id === x.id ? 'page' : undefined}><span>{x.title}</span>{x.visibility === 'private' && <Icon name="private" size={13} />}</a></li>)}</ul>
+                  <ul>{hasApis && <li><a href={`#apis-${t.id}`} aria-current={inApis ? 'page' : undefined}><span>APIs</span><Icon name="api" size={13} /></a></li>}{app.published.filter((x) => x.team === t.id).map((x) => <li key={x.id}><a href={`#p-${x.id}`} aria-current={page?.id === x.id ? 'page' : undefined}><span>{x.title}</span>{x.visibility === 'private' && <Icon name="private" size={13} />}</a></li>)}</ul>
                 )}
               </div>
             ))}
@@ -91,16 +94,16 @@ function Shell() {
         <footer><Avatar name={me} /><span>{me}</span><button className="icon-button" aria-label="Switch between light and dark" onClick={toggleTheme}><Icon name="theme" /></button></footer>
       </aside>
       <main id="main" tabIndex={-1} inert={menu}>
-        <div className="view" key={operation || route.view === 'api' ? 'api' : `${route.view}-${'id' in route ? route.id : ''}`}>
+        <div className="view" key={api ? `api-${api.id}` : `${route.view === 'team-apis' ? 'site' : route.view}-${'id' in route ? route.id : ''}`}>
           <Boundary reset={route} fallback={<div className="blank"><h1>This page could not be shown</h1><p>Your other pages and drafts are safe.</p><a className="button" href="#home">Go to home</a></div>}>
           {route.view === 'home' && <HomeView onSearch={() => setFind('')} />}
           {route.view === 'graph' && <GraphPage />}
           {route.view === 'drafts' && <DraftsView />}
-          {(route.view === 'api' || operation) && <ApiView operation={operation} />}
-          {route.view === 'site' && site && <SiteView team={site} />}
+          {api && <ApiView api={api} operation={operation} />}
+          {(route.view === 'site' || route.view === 'team-apis') && site && <SiteView team={site} section={route.view === 'team-apis' ? 'api' : undefined} />}
           {route.view === 'page' && page && <PageView page={page} />}
           {route.view === 'edit' && page && <EditView page={page} />}
-          {(route.view === 'missing' || (route.view === 'site' ? !site : 'id' in route && !page && !operation)) && <div className="blank"><h1>Page not found</h1><p>It may have moved, or you may not have access.</p><a className="button" href="#home">Go to home</a></div>}
+          {(route.view === 'missing' || ('id' in route && !site)) && <div className="blank"><h1>Page not found</h1><p>It may have moved, or you may not have access.</p><a className="button" href="#home">Go to home</a></div>}
           </Boundary>
         </div>
       </main>
