@@ -2,15 +2,14 @@
 
 - Project: Super Stack
 - Approved Notion contract: https://app.notion.com/p/44063b19bdaf81f1b5c6fb8f984af79c
-- Contract revision: draft v0.1, 24 December 2026. Jay asked for repository
-  setup on this basis; formal approval of the whole brief is not recorded.
+- Contract revision: v0.1, approved by Jay on 24 December 2026.
 - Linear project: https://linear.app/off-the-ground-running/project/super-stack-7e3db16da38a
 - Repository: https://github.com/jkassen18-del/superstack
 
 ## Scope
 
 A self-hosted documentation and knowledge platform: a main hub and one site per
-team (`/d/<team>`), Markdown pages with versions and wiki links, page
+team (`/d/<team>`), Markdown pages with versions, wiki links and videos, page
 visibility and roles, sign-in with MFA and later SSO, permission-aware search
 and graph, PDF/DOCX/XLSX export, and a remote MCP server whose writes are drafts.
 
