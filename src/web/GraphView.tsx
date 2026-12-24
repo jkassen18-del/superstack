@@ -9,7 +9,7 @@ const REDUCED = '(prefers-reduced-motion: reduce)';
 /** Moving many pages at once would use too much power. */
 const MOST = 120;
 /** Space kept clear for the pause button. */
-const CORNER = 54;
+export const CORNER = 54;
 const KEY = 'graph-motion';
 /** Whether graphs move. Every graph on the page shares the choice, and the browser remembers it. */
 let motion = (() => { try { return localStorage.getItem(KEY) !== 'off'; } catch { return true; } })();
@@ -166,7 +166,7 @@ export function GraphView({ pages, teams, focus, still, label }: Props) {
             style={{ '--dot': color.get(q.group) } as CSSProperties}
             data-dim={!!active && !near.has(q.id)} data-focus={q.id === focus}
             onPointerEnter={() => { if (!drag.current) setOver(q.id); }} onPointerOut={() => { if (!drag.current) setOver(undefined); }}
-            onFocus={() => setFocused(q.id)} onBlur={() => setFocused(undefined)}
+            onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) setFocused(q.id); }} onBlur={() => setFocused(undefined)}
             onDragStart={(e) => e.preventDefault()}
             onPointerDown={(e) => { drag.current = { id: q.id, moved: false, ...place(e) }; }}
             onClick={(e) => { if (drag.current?.moved) e.preventDefault(); drag.current = null; }}>

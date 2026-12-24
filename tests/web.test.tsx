@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { blocks, templates } from '../src/web/blocks';
 import { curve, drift, edgesOf, layout, linkTitles } from '../src/web/graph';
+import { CORNER } from '../src/web/GraphView';
 import { headings, Markdown, safeHref } from '../src/web/markdown';
 import { pages, teams, type Page, type Role, type Visibility } from '../src/web/sample';
 import { Endpoint } from '../src/web/ApiView';
@@ -191,7 +192,7 @@ describe('links between pages', () => {
     for (const [w, h] of [[266, 218], [330, 520], [700, 460], [1300, 700]]) for (let n = 2; n <= 24; n++) {
       const nodes = Array.from({ length: n }, (_, i) => ({ id: `${i}`, group: `${i % 5}`, room: w > 600 ? 60 + (i % 4) * 30 : 20 }));
       const links = nodes.slice(1).map((x, i) => ({ from: `${i >> 1}`, to: x.id }));
-      layout(nodes, links, w, h, 44).forEach((q, i) => expect(q.x + nodes[i].room / 2 > w - 44 && q.y > h - 76, `${n} at ${w}`).toBe(false));
+      layout(nodes, links, w, h, CORNER).forEach((q, i) => expect(q.x + nodes[i].room / 2 > w - CORNER && q.y > h - CORNER - 32, `${n} at ${w}`).toBe(false));
     }
   });
 
