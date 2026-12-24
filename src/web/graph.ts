@@ -86,3 +86,16 @@ export function layout(nodes: readonly Node[], edges: Edge[], w: number, h: numb
   }
   return points;
 }
+
+/** A gentle curve between two pages. */
+export function curve(a: { x: number; y: number }, b: { x: number; y: number }): string {
+  const dx = b.x - a.x, dy = b.y - a.y, far = Math.hypot(dx, dy) || 1, bend = Math.min(26, far * 0.13);
+  const n = (v: number) => Math.round(v * 100) / 100;
+  return `M${n(a.x)} ${n(a.y)}Q${n((a.x + b.x) / 2 - (dy / far) * bend)} ${n((a.y + b.y) / 2 + (dx / far) * bend)} ${n(b.x)} ${n(b.y)}`;
+}
+
+/** How far a page has drifted after `seconds`: at most 4 pixels each way, and each page on its own path. */
+export const drift = (index: number, seconds: number): [x: number, y: number] => [
+  Math.sin(seconds * (0.45 + (index % 5) * 0.05) + index * 2.4) * 4,
+  Math.cos(seconds * (0.38 + (index % 7) * 0.04) + index * 1.7) * 4,
+];
