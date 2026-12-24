@@ -110,3 +110,18 @@ it('copies words as plain text and keeps the language of code', async () => {
   await keyDown('Enter', { shiftKey: true });
   expect(last.defaultPrevented).toBe(true);
 }, 15000);
+
+it('stays open past the length limit, and opens in Markdown next time', async () => {
+  await start('word '.repeat(39_999) + 'end');
+  await paste('', 'more words than fit');
+  expect(kept!.length).toBeLessThan(200_000);
+  await start('word '.repeat(39_999) + 'end');
+  await keyDown('End');
+  await act(async () => { const e = new Event('paste', { bubbles: true, cancelable: true }); Object.defineProperty(e, 'clipboardData', { value: { getData: (t: string) => (t === 'text/plain' ? 'x'.repeat(200_001) : ''), files: [] } }); surface().dispatchEvent(e); });
+  expect(kept!.length).toBeGreaterThan(200_000);
+  expect(box.querySelector('.surface .doc')).not.toBeNull();
+  expect(box.textContent).toContain('Next time it will open only in Markdown');
+  await press('Markdown');
+  await press('Visual');
+  expect(box.querySelector('.surface .doc')).toBeNull();
+}, 20000);

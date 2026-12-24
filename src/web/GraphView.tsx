@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent } from 'react';
 import { curve, drift, edgesOf, layout, type Point } from './graph';
+import { at as address } from './address';
 import { Icon } from './icons';
 import type { Page, Team } from './sample';
 
@@ -162,7 +163,7 @@ export function GraphView({ pages, teams, focus, still, label }: Props) {
         onPointerLeave={() => { drag.current = null; setOver(undefined); }}>
         {lines}
         {shown.map((q) => (
-          <a key={q.id} data-page={q.id} href={`#p-${q.id}`} draggable={false} aria-label={page.get(q.id)?.title}
+          <a key={q.id} data-page={q.id} href={address(`/p/${q.id}`)} draggable={false} aria-label={page.get(q.id)?.title}
             style={{ '--dot': color.get(q.group) } as CSSProperties}
             data-dim={!!active && !near.has(q.id)} data-focus={q.id === focus}
             onPointerEnter={() => { if (!drag.current) setOver(q.id); }} onPointerOut={() => { if (!drag.current) setOver(undefined); }}

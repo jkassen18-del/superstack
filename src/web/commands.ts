@@ -196,10 +196,12 @@ export function insert(state: EditorState, block: Block, from?: number): Transac
   const nodes = toNodes(block.before + block.sample + (block.after ?? '')).map((n) => n.type.create({ ...n.attrs, gap: 1 }, n.content)), node = nodes[0];
   if (node.type === N.paragraph) {
     const { $from, $to, empty } = tr.selection, only = node.firstChild!;
-    if (closedOff($from.parent) || (tr.selection instanceof NodeSelection && closedOff(tr.selection.node))) {
+    if (closedOff($from.parent) || (!only.isText && closedOff($to.parent)) || (tr.selection instanceof NodeSelection && closedOff(tr.selection.node))) {
       // Code and drawings hold no labels or marks, so the new one starts a line after them.
       if (from !== undefined && empty) return tr.insertText(block.sample);
-      const after = tr.selection instanceof NodeSelection ? tr.selection.to : $to.after();
+      let deep = $to.depth;
+      while (deep > 1 && !$to.node(deep - 1).canReplaceWith($to.indexAfter(deep - 1), $to.indexAfter(deep - 1), N.paragraph)) deep--;
+      const after = tr.selection instanceof NodeSelection ? tr.selection.to : $to.after(deep);
       tr.insert(after, N.paragraph.create(null, node.content));
       return tr.setSelection(only.isText ? TextSelection.create(tr.doc, after + 1, after + 1 + only.nodeSize) : NodeSelection.create(tr.doc, after + 1)).scrollIntoView();
     }

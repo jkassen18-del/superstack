@@ -1,7 +1,7 @@
 export interface Edge { from: string; to: string }
 export interface Point { id: string; group: string; x: number; y: number }
 
-const LINK = /\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g;
+const LINK = /\[\[([^[\]|\n]+)(?:\|[^\]\n]+)?\]\]/g;
 
 /** Titles used in `[[wiki links]]`, in order, without repeats. */
 export const linkTitles = (body: string) =>
@@ -100,3 +100,6 @@ export const drift = (index: number, seconds: number): [x: number, y: number] =>
   Math.sin(seconds * (0.45 + (index % 5) * 0.05) + index * 2.4) * 4,
   Math.cos(seconds * (0.38 + (index % 7) * 0.04) + index * 1.7) * 4,
 ];
+
+/** The first sentence or two of a page, as plain text. */
+export const lead = (page: { body: string }) => (page.body.split('\n').find((l) => /^[A-Z]/.test(l)) ?? '').replace(/\[\[([^\]|]+\|)?([^\]]+)\]\]/g, '$2').replace(/\{status:[^}]*\}|[*`]/g, '');

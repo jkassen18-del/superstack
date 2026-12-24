@@ -1,27 +1,30 @@
 import { lazy, Suspense, useMemo, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react';
+import { at, go } from './address';
 import { Avatar, Dialog, HistoryDialog, Level, LevelPicker, ShareDialog, ThemeDialog } from './dialogs';
 import { Endpoint, ImportDialog, TeamApis } from './ApiView';
 import { Boundary } from './Boundary';
 import { blocks, matching, type Block } from './blocks';
 import { Menu, step } from './Menu';
 import { Comments, Labels } from './collab';
-import { edgesOf, linkTitles } from './graph';
+import { edgesOf, lead, linkTitles } from './graph';
 import { GraphView } from './GraphView';
 import { Icon, type IconName } from './icons';
 import { headings, Markdown, type LinkRenderer } from './markdown';
 import type { Page, Team, Visibility } from './sample';
-import { canEdit, canPublish, go, useApp, writes } from './state';
+import { canEdit, canPublish, useApp, writes } from './state';
 import { MainButton } from './MainButton';
+import { SITE } from './website';
+
+export { lead };
 
 const tone = (color: string) => ({ '--team': color }) as CSSProperties;
-const lead = (page: Page) => (page.body.split('\n').find((l) => /^[A-Z]/.test(l)) ?? '').replace(/\[\[([^\]|]+\|)?([^\]]+)\]\]/g, '$2').replace(/\{status:[^}]*\}|[*`]/g, '');
 
 function PageList({ pages, showTeam }: { pages: Page[]; showTeam?: boolean }) {
   const { team } = useApp();
   return (
     <ul className="page-list">
       {pages.map((page) => (
-        <li key={page.id}><a href={`#p-${page.id}`}>
+        <li key={page.id}><a href={at(`/p/${page.id}`)}>
           <i style={{ background: team(page.team).color }} /><strong>{page.title}</strong>
           {showTeam && <span>{team(page.team).name}</span>}<Level level={page.visibility} /><time>{page.updated}</time>
         </a></li>
@@ -36,7 +39,8 @@ const Banner = ({ team }: { team: Team }) => {
 };
 
 export function HomeView({ onSearch }: { onSearch: () => void }) {
-  const { published, teams, drafts } = useApp();
+  const app = useApp(), { drafts } = app;
+  const published = app.published.filter((x) => x.team !== SITE), teams = app.teams.filter((t) => t.id !== SITE);
   const recent = ['incident-response', 'on-call', 'leave', 'equipment', 'expenses', 'writing'].map((id) => published.find((x) => x.id === id)).filter((x): x is Page => !!x);
   const news = teams.flatMap((t) => t.news.filter((n) => published.some((x) => x.id === n.page)).slice(0, 1).map((n) => ({ ...n, team: t })));
   return (
@@ -53,7 +57,7 @@ export function HomeView({ onSearch }: { onSearch: () => void }) {
         <h2>Team sites</h2>
         <ul className="site-cards">
           {teams.map((t) => (
-            <li key={t.id} style={tone(t.color)}><a href={`#d-${t.id}`}>
+            <li key={t.id} style={tone(t.color)}><a href={at(`/d/${t.id}`)}>
               <div className="cover"><Banner team={t} /></div>
               <div><h3>{t.name}</h3><p>{t.about}</p></div>
             </a></li>
@@ -64,8 +68,8 @@ export function HomeView({ onSearch }: { onSearch: () => void }) {
         <section><h2>Recently updated</h2><PageList pages={recent} showTeam /></section>
         <section>
           <h2>News</h2>
-          <ul className="news">{news.map((n) => <li key={n.title} style={tone(n.team.color)}><a href={`#p-${n.page}`}>{n.title}</a><small>{n.team.name}, {n.when}</small></li>)}</ul>
-          {!!drafts.length && <a className="draft-call" href="#drafts"><Icon name="draft" size={18} /><span><strong>{drafts.length === 1 ? '1 draft is' : `${drafts.length} drafts are`} waiting for you</strong><small>Read them before anyone else can</small></span><Icon name="chevron" /></a>}
+          <ul className="news">{news.map((n) => <li key={n.title} style={tone(n.team.color)}><a href={at(`/p/${n.page}`)}>{n.title}</a><small>{n.team.name}, {n.when}</small></li>)}</ul>
+          {!!drafts.length && <a className="draft-call" href={at('/drafts')}><Icon name="draft" size={18} /><span><strong>{drafts.length === 1 ? '1 draft is' : `${drafts.length} drafts are`} waiting for you</strong><small>Read them before anyone else can</small></span><Icon name="chevron" /></a>}
         </section>
       </div>
     </div>
@@ -82,7 +86,7 @@ export function SiteView({ team, section }: { team: Team; section?: 'api' }) {
   /** The API section has its own address, so it can be linked to. */
   const open = (next: typeof tab) => {
     if (next !== 'api') setPicked(next);
-    if ((next === 'api') !== (tab === 'api')) go(next === 'api' ? `#apis-${team.id}` : `#d-${team.id}`);
+    if ((next === 'api') !== (tab === 'api')) go(next === 'api' ? `/apis/${team.id}` : `/d/${team.id}`);
   };
   const mine = published.filter((x) => x.team === team.id);
   const guides = mine.filter((x) => x.guide);
@@ -106,11 +110,11 @@ export function SiteView({ team, section }: { team: Team; section?: 'api' }) {
       {tab === 'overview' && (
         <div className="split">
           <section><h2>Guides</h2>
-            <ul className="guides">{guides.map((g) => <li key={g.id}><a href={`#p-${g.id}`}><strong>{g.title}</strong><p>{lead(g)}</p></a></li>)}</ul>
+            <ul className="guides">{guides.map((g) => <li key={g.id}><a href={at(`/p/${g.id}`)}><strong>{g.title}</strong><p>{lead(g)}</p></a></li>)}</ul>
           </section>
           <section>
-            <h2>News</h2>
-            <ul className="news">{news.map((n) => <li key={n.title}><a href={`#p-${n.page}`}>{n.title}</a><small>{n.when}</small></li>)}</ul>
+            {!!news.length && <h2>News</h2>}
+            <ul className="news">{news.map((n) => <li key={n.title}><a href={at(`/p/${n.page}`)}>{n.title}</a><small>{n.when}</small></li>)}</ul>
             <h2>{team.owners.length > 1 ? 'Owners' : 'Owner'}</h2>
             <ul className="people">{team.owners.map((o) => <li key={o}><Avatar name={o} /><span>{o}</span></li>)}</ul>
           </section>
@@ -133,14 +137,14 @@ function keepInside(e: SyntheticEvent<HTMLElement>) {
   el.style.setProperty('--shift', `${Math.min(0, room)}px`);
 }
 
-function useDoc(home: string) {
+export function useDoc(home: string) {
   const { byTitle, team } = useApp();
   const link: LinkRenderer = (title, label, key) => {
     const to = byTitle(title);
     if (!to) return <span key={key} className="unlinked" title="This page does not exist, or you cannot open it">{label}</span>;
     return (
       <span key={key} className="wiki" style={tone(team(to.team).color)} onPointerEnter={keepInside} onFocus={keepInside}>
-        <a href={`#p-${to.id}`}>{label}</a>
+        <a href={at(`/p/${to.id}`)}>{label}</a>
         <span className="peek" aria-hidden="true"><strong>{to.title}</strong><span>{lead(to)}</span><small>{team(to.team).name}</small></span>
       </span>
     );
@@ -173,10 +177,10 @@ export function PageView({ page }: { page: Page }) {
   }, [app.published, page]);
   const toc = headings(page.body);
   const copy = async () => {
-    try { await navigator.clipboard.writeText(`${window.location.href.split('#')[0]}#p-${page.id}`); app.notify('Link copied'); } catch { app.notify('Your browser blocked copying the link'); }
+    try { await navigator.clipboard.writeText(new URL(at(`/p/${page.id}`), window.location.href).href); app.notify('Link copied'); } catch { app.notify('Your browser blocked copying the link'); }
   };
   const actions: [IconName, string, () => void, boolean][] = [
-    ['edit', 'Edit', () => go(`#e-${page.id}`), editable],
+    ['edit', 'Edit', () => go(`/e/${page.id}`), editable],
     ['share', 'Share', () => setOpen('share'), editable && !page.draftFrom],
     ['history', 'History', () => setOpen('history'), editable && !page.draftFrom],
     ['watch', page.watching ? 'Stop watching' : 'Watch', () => { app.changePage(page.id, { watching: !page.watching }); app.notify(page.watching ? 'You stopped watching this page' : 'You are watching this page'); }, !page.draftFrom],
@@ -186,17 +190,17 @@ export function PageView({ page }: { page: Page }) {
   return (
     <div className="page">
       <article>
-        <nav className="crumbs" aria-label="Breadcrumb"><a href={`#d-${team.id}`}><i style={{ background: team.color }} />{team.name}</a><Icon name="chevron" size={13} /><span aria-current="page">{page.title}</span></nav>
+        <nav className="crumbs" aria-label="Breadcrumb"><a href={at(`/d/${team.id}`)}><i style={{ background: team.color }} />{team.name}</a><Icon name="chevron" size={13} /><span aria-current="page">{page.title}</span></nav>
         {page.draftFrom && (
           <div className="draft-bar"><Icon name="private" /><p><strong>Private draft from {page.draftFrom}.</strong> Nobody else can see it until you publish.</p>
-            <button className="button" onClick={() => { app.discard(page); go('#drafts'); }}>Discard</button>
+            <button className="button" onClick={() => { app.discard(page); go('/drafts'); }}>Discard</button>
             <MainButton text="Publish" disabled={!page.body.trim()} onClick={() => setOpen('publish')} /></div>
         )}
-        {app.work[page.id] && editable && <div className="draft-bar"><Icon name="edit" /><p><strong>You have unpublished changes.</strong> Nobody else can see them.</p><button className="button" onClick={() => app.keep(page.id)}>Discard changes</button><MainButton text="Continue" href={`#e-${page.id}`} /></div>}
+        {app.work[page.id] && editable && <div className="draft-bar"><Icon name="edit" /><p><strong>You have unpublished changes.</strong> Nobody else can see them.</p><button className="button" onClick={() => app.keep(page.id)}>Discard changes</button><MainButton text="Continue" href={at(`/e/${page.id}`)} /></div>}
         <h1>{page.title}</h1>
         <div className="byline"><Avatar name={page.author} /><span>{page.author}</span><time>{page.updated}</time><Level level={page.visibility} team={team.name} /></div>
         <Labels page={page} editable={editable} />
-        <div className="doc" id="page-text">{page.body ? doc(page.body) : <p className="hint">This page is empty. {editable && <a href={`#e-${page.id}`}>Start writing</a>}</p>}</div>
+        <div className="doc" id="page-text">{page.body ? doc(page.body) : <p className="hint">This page is empty. {editable && <a href={at(`/e/${page.id}`)}>Start writing</a>}</p>}</div>
         {!page.draftFrom && <Comments page={page} />}
       </article>
       <div className="actions" role="toolbar" aria-label="Page actions">
@@ -205,7 +209,7 @@ export function PageView({ page }: { page: Page }) {
       <aside className="rail" aria-label="About this page">
         {toc.length > 1 && <section><h2>On this page</h2><ul>{toc.map((t) => <li key={t.id}><a href={`#${t.id}`} onClick={(e) => { e.preventDefault(); const h = document.getElementById(t.id); h?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); h?.focus({ preventScroll: true }); }}>{t.text}</a></li>)}</ul></section>}
         {local.length > 1 && <section><h2>Nearby pages</h2><div className="local"><GraphView pages={local} teams={app.teams} focus={page.id} label="Pages linked to this one" /></div></section>}
-        <section><h2>Linked from</h2>{back.length ? <ul>{back.map((b) => <li key={b.id}><a href={`#p-${b.id}`}><i style={{ background: app.team(b.team).color }} />{b.title}</a></li>)}</ul> : <p>No pages link here yet.</p>}</section>
+        <section><h2>Linked from</h2>{back.length ? <ul>{back.map((b) => <li key={b.id}><a href={at(`/p/${b.id}`)}><i style={{ background: app.team(b.team).color }} />{b.title}</a></li>)}</ul> : <p>No pages link here yet.</p>}</section>
       </aside>
       {open === 'share' && <ShareDialog page={page} team={team} onSave={(change) => app.changePage(page.id, change)} onClose={close} />}
       {open === 'history' && <HistoryDialog page={page} editable={editable && canPublish(page.visibility, team)} onClose={close} preview={doc} />}
@@ -225,7 +229,7 @@ function PublishDialog({ page, team, body, title, onClose }: { page: Page; team:
   return (
     <Dialog title={`Publish “${title}”`} onClose={onClose}>
       <LevelPicker value={level} onChange={setLevel} team={team} author={page.author} />
-      <footer><button className="button" onClick={onClose}>Cancel</button><MainButton text="Publish" onClick={() => { publish(page.id, body, title, level); notify('Published'); onClose(); go(`#p-${page.id}`); }} /></footer>
+      <footer><button className="button" onClick={onClose}>Cancel</button><MainButton text="Publish" onClick={() => { publish(page.id, body, title, level); notify('Published'); onClose(); go(`/p/${page.id}`); }} /></footer>
     </Dialog>
   );
 }
@@ -245,7 +249,7 @@ function caret(el: HTMLTextAreaElement, index: number) {
 }
 
 /** Loaded when someone edits, so reading a page stays quick. */
-const VisualEditor = lazy(() => import('./VisualEditor').then((m) => ({ default: m.VisualEditor })));
+export const VisualEditor = lazy(() => import('./VisualEditor').then((m) => ({ default: m.VisualEditor })));
 const MODE = 'editor-mode';
 /** Longer pages would make each key press slow in the visual editor. */
 const LONG = 200_000;
@@ -275,7 +279,7 @@ export function EditView({ page }: { page: Page }) {
   const [asking, setAsking] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
   const [slash, setSlash] = useState<{ from: number; query: string; at: number; x: number; y: number }>();
-  if (!canEdit(page, team)) return <div className="blank"><h1>You can read this page, not edit it</h1><p>Ask an owner of {team.name} for the editor role.</p><a className="button" href={`#p-${page.id}`}>Back to the page</a></div>;
+  if (!canEdit(page, team)) return <div className="blank"><h1>You can read this page, not edit it</h1><p>Ask an owner of {team.name} for the editor role.</p><a className="button" href={at(`/p/${page.id}`)}>Back to the page</a></div>;
   const insert = ({ before, after = '', sample, inline }: Block, from?: number) => {
     const own = !inline;
     const el = area.current!;
@@ -305,7 +309,7 @@ export function EditView({ page }: { page: Page }) {
   return (
     <div className="editor" data-show={show} data-mode={mode}>
       <header>
-        <a className="button" href={page.body || !page.draftFrom ? `#p-${page.id}` : `#d-${team.id}`}>Close</a>
+        <a className="button" href={at(page.body || !page.draftFrom ? `/p/${page.id}` : `/d/${team.id}`)}>Close</a>
         {changed && !page.draftFrom && <button className="button" onClick={() => { update(page.title, page.body); setRound(round + 1); app.notify('Changes discarded'); }}>Discard changes</button>}
         <span className="hint">{page.draftFrom ? 'Kept in your drafts' : changed ? 'Kept for you, not published' : 'No changes yet'}</span>
         <div className="modes" role="group" aria-label="Way of writing"><button aria-pressed={mode === 'visual'} onClick={() => choose('visual')}>Visual</button><button aria-pressed={mode === 'markdown'} onClick={() => choose('markdown')}>Markdown</button></div>
@@ -347,7 +351,7 @@ export function EditView({ page }: { page: Page }) {
 }
 
 export function GraphPage() {
-  const { published, teams } = useApp();
+  const app = useApp(), published = app.published.filter((x) => x.team !== SITE), teams = app.teams.filter((t) => t.id !== SITE);
   const [off, setOff] = useState<string[]>([]);
   const pages = published.filter((x) => !off.includes(x.team));
   return (
@@ -368,7 +372,7 @@ export function DraftsView() {
       <h1>Drafts</h1>
       <p className="intro">Pages your AI assistants wrote for you, and ones you started. Only you can see them until you publish.</p>
       {drafts.length ? (
-        <ul className="drafts">{drafts.map((d) => <li key={d.id} style={tone(team(d.team).color)}><a href={`#p-${d.id}`}><strong>{d.title}</strong><p>{lead(d) || 'Nothing written yet.'}</p><small><i style={{ background: team(d.team).color }} />{team(d.team).name}<span>From {d.draftFrom}</span><time>{d.updated}</time></small></a></li>)}</ul>
+        <ul className="drafts">{drafts.map((d) => <li key={d.id} style={tone(team(d.team).color)}><a href={at(`/p/${d.id}`)}><strong>{d.title}</strong><p>{lead(d) || 'Nothing written yet.'}</p><small><i style={{ background: team(d.team).color }} />{team(d.team).name}<span>From {d.draftFrom}</span><time>{d.updated}</time></small></a></li>)}</ul>
       ) : <div className="blank"><h2>No drafts waiting</h2><p>Ask Claude or ChatGPT to write a page, and it will appear here.</p></div>}
     </div>
   );

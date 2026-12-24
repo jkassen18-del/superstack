@@ -128,8 +128,11 @@ export function rebuilt(given: Fragment, depth = 0): Fragment {
     const out: Node[] = [], todo = [n];
     while (todo.length) {
       const next = todo.pop()!;
-      if (next.type === N.details) for (let i = next.childCount - 1; i >= 0; i--) todo.push(next.child(i));
-      else out.push(make(next, rebuilt(next.content, depth)));
+      if (next.type === N.details) {
+        const summary = line(next.attrs.summary).trim();
+        if (summary) out.push(N.paragraph.create(null, schema.text(summary)));
+        for (let i = next.childCount - 1; i >= 0; i--) todo.push(next.child(i));
+      } else out.push(make(next, rebuilt(next.content, depth)));
     }
     return out;
   }));
