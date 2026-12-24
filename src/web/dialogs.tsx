@@ -4,6 +4,7 @@ import { templates } from './blocks';
 import { linkTitles } from './graph';
 import { colors, me, type Page, type Team, type Visibility } from './sample';
 import { canPublish, focusSoon, go, HEADING, levels, useApp, writes } from './state';
+import { MainButton } from './MainButton';
 
 export function Dialog({ title, onClose, children, className = '', bare }: { title: string; onClose: () => void; children: ReactNode; className?: string; /** Hides the title bar. The content must offer a way to close. */ bare?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -72,7 +73,7 @@ export function ShareDialog({ page, team, onSave, onClose }: { page: Pick<Page, 
       </ul>
       <LevelPicker value={level} team={team} author={page.author} onChange={pick} />
       {level === 'private' && page.visibility !== 'private' && !!held.length && <p className="hint">Making it private removes everyone it was shared with.</p>}
-      <footer><button className="button" onClick={onClose}>Cancel</button><button className="button primary" onClick={() => { onSave({ visibility: level, shares: people }); notify('Sharing updated'); onClose(); }}>Save sharing</button></footer>
+      <footer><button className="button" onClick={onClose}>Cancel</button><MainButton text="Save sharing" onClick={() => { onSave({ visibility: level, shares: people }); notify('Sharing updated'); onClose(); }} /></footer>
     </Dialog>
   );
 }
@@ -88,7 +89,7 @@ export function HistoryDialog({ page, editable, onClose, preview }: { page: Page
         <ol>{list.map((v, i) => <li key={i}><button aria-pressed={i === at} onClick={() => setAt(i)}><strong>{i === 0 ? 'Current version' : v.when}</strong><span>{v.note}</span><small>{v.by}</small></button></li>)}</ol>
         <div className="version doc" tabIndex={0} role="region" aria-label="Selected version">{body ? preview(body) : <p className="hint">The text of this version is not part of the sample data.</p>}</div>
       </div>
-      {at > 0 && body && editable && <footer><button className="button primary" onClick={() => { publish(page.id, body, page.title); notify('Version restored'); onClose(); }}>Restore this version</button></footer>}
+      {at > 0 && body && editable && <footer><MainButton text="Restore this version" onClick={() => { publish(page.id, body, page.title); notify('Version restored'); onClose(); }} /></footer>}
     </Dialog>
   );
 }
@@ -104,7 +105,7 @@ export function ThemeDialog({ team, onClose }: { team: Team; onClose: () => void
         {(['graph', 'plain'] as const).map((b) => <label key={b}><input type="radio" name="banner" checked={team.banner === b} onChange={() => changeTeam(team.id, { banner: b })} /><span>{b === 'graph' ? 'Page graph' : 'Plain colour'}</span></label>)}
       </fieldset>
       <label className="field">Description<input value={team.about} maxLength={90} onChange={(e) => changeTeam(team.id, { about: e.target.value })} /></label>
-      <footer><button className="button primary" onClick={onClose}>Done</button></footer>
+      <footer><MainButton text="Done" onClick={onClose} /></footer>
     </Dialog>
   );
 }
