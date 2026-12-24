@@ -187,6 +187,14 @@ describe('links between pages', () => {
     expect(edgesOf(visible)).toEqual([{ from: 'a', to: 'b' }]);
   });
 
+  it('keeps the corner with the pause button free of pages and labels', () => {
+    for (const [w, h] of [[266, 218], [330, 520], [700, 460], [1300, 700]]) for (let n = 2; n <= 24; n++) {
+      const nodes = Array.from({ length: n }, (_, i) => ({ id: `${i}`, group: `${i % 5}`, room: w > 600 ? 60 + (i % 4) * 30 : 20 }));
+      const links = nodes.slice(1).map((x, i) => ({ from: `${i >> 1}`, to: x.id }));
+      layout(nodes, links, w, h, 44).forEach((q, i) => expect(q.x + nodes[i].room / 2 > w - 44 && q.y > h - 76, `${n} at ${w}`).toBe(false));
+    }
+  });
+
   it('curves links between their pages, even when two share a place', () => {
     expect(curve({ x: 0, y: 0 }, { x: 100, y: 0 })).toBe('M0 0Q50 13 100 0');
     expect(curve({ x: 5, y: 5 }, { x: 5, y: 5 })).toBe('M5 5Q5 5 5 5');

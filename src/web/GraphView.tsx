@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent } from 'react';
 import { curve, drift, edgesOf, layout, type Point } from './graph';
 import { Icon } from './icons';
 import type { Page, Team } from './sample';
@@ -8,14 +8,25 @@ interface Props { pages: Page[]; teams: Team[]; focus?: string; still?: boolean;
 const REDUCED = '(prefers-reduced-motion: reduce)';
 /** Moving many pages at once would use too much power. */
 const MOST = 120;
+/** Space kept clear for the pause button. */
+const CORNER = 54;
 const KEY = 'graph-motion';
-const remembered = () => { try { return localStorage.getItem(KEY) !== 'off'; } catch { return true; } };
+/** Whether graphs move. Every graph on the page shares the choice, and the browser remembers it. */
+let motion = (() => { try { return localStorage.getItem(KEY) !== 'off'; } catch { return true; } })();
+const listeners = new Set<() => void>();
+const listen = (tell: () => void) => { listeners.add(tell); return () => { listeners.delete(tell); }; };
+function setMotion(on: boolean) {
+  motion = on;
+  try { localStorage.setItem(KEY, on ? 'on' : 'off'); } catch { /* The choice then lasts until the page closes. */ }
+  listeners.forEach((tell) => tell());
+}
 
 /** Interactive graph, or a quiet picture of one when `still` is set. */
 export function GraphView({ pages, teams, focus, still, label }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: still ? 720 : 900, h: still ? 200 : 540 });
-  const [hover, setHover] = useState<string>();
+  const [over, setOver] = useState<string>();
+  const [focused, setFocused] = useState<string>();
   const [points, setPoints] = useState<Point[]>([]);
   const drag = useRef<{ id: string; moved: boolean; x: number; y: number } | null>(null);
 
@@ -23,7 +34,7 @@ export function GraphView({ pages, teams, focus, still, label }: Props) {
   const edges = useMemo(() => edgesOf(pages), [shape]);
   const roomy = !still && (size.w >= 620 || pages.length <= 8);
   const start = useMemo(
-    () => layout(pages.map((page) => ({ id: page.id, group: page.team, room: roomy ? page.title.length * 6.8 : 20 })), edges, size.w, size.h),
+    () => layout(pages.map((page) => ({ id: page.id, group: page.team, room: roomy ? page.title.length * 6.8 : 20 })), edges, size.w, size.h, still ? 0 : CORNER),
     [shape, edges, size.w, size.h, roomy],
   );
   useEffect(() => setPoints(start), [start]);
@@ -37,7 +48,7 @@ export function GraphView({ pages, teams, focus, still, label }: Props) {
     return () => watch.disconnect();
   }, []);
 
-  const [moving, setMoving] = useState(remembered);
+  const moving = useSyncExternalStore(listen, () => motion, () => true);
   const [allowed, setAllowed] = useState(false);
   useEffect(() => {
     const query = matchMedia(REDUCED), look = () => setAllowed(!still && pages.length <= MOST && !query.matches);
@@ -52,28 +63,36 @@ export function GraphView({ pages, teams, focus, still, label }: Props) {
   const color = new Map(teams.map((t) => [t.id, t.color]));
   const degree = new Map<string, number>();
   for (const { from, to } of edges) { degree.set(from, (degree.get(from) ?? 0) + 1); degree.set(to, (degree.get(to) ?? 0) + 1); }
-  const active = hover ?? focus;
+  // A page that a filter has just removed cannot hold the graph still.
+  const chosen = [over, focused].find((id) => id && page.has(id));
+  const active = chosen ?? focus;
   const near = new Set(active ? [active, ...edges.flatMap((l) => (l.from === active ? [l.to] : l.to === active ? [l.from] : []))] : []);
 
   // Pages drift a little and settle when someone points at one, so it is easy to select.
   // The drift is written straight to the drawing: rendering the whole graph each frame would be slow.
   const busy = useRef(false);
-  busy.current = !!hover;
+  busy.current = !!chosen;
   const now = useRef(shown);
   now.current = shown;
+  const wake = useRef(() => {});
+  const wanted = useRef(moving);
+  useEffect(() => { wanted.current = moving; wake.current(); }, [moving]);
   useEffect(() => {
-    if (!allowed || !moving) return;
+    if (!allowed) return;
     let frame = 0, last = 0, time = 0, force = 0, visible = false;
     const step = (stamp: number) => {
-      frame = requestAnimationFrame(step);
+      const calm = !wanted.current || busy.current || drag.current;
+      frame = !wanted.current && !force ? 0 : requestAnimationFrame(step);
+      // Slow movement looks the same at 30 frames a second, for half the work.
+      if (stamp - last < 30) return;
       const wait = Math.min(stamp - last, 50);
       last = stamp;
-      const calm = busy.current || drag.current;
-      if (calm && force === 0) return;
+      if (calm && !force) return;
       time += wait / 1000;
       force = Math.max(0, Math.min(1, force + (calm ? -wait / 250 : wait / 1500)));
       paint(time, force);
     };
+    wake.current = () => { if (visible && !frame) frame = requestAnimationFrame(step); };
     const paint = (at: number, size: number) => {
       const spots = new Map(now.current.map((q, i) => { const [x, y] = drift(i, at); return [q.id, { x: q.x + x * size, y: q.y + y * size, dx: x * size, dy: y * size }]; }));
       box.current?.querySelectorAll<SVGElement>('[data-page]').forEach((el) => {
@@ -86,14 +105,15 @@ export function GraphView({ pages, teams, focus, still, label }: Props) {
       });
     };
     const watch = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting === visible) return;
       visible = entry.isIntersecting;
+      box.current!.dataset.seen = `${visible}`;
       cancelAnimationFrame(frame);
-      if (visible) frame = requestAnimationFrame((stamp) => { last = stamp; step(stamp); });
+      frame = 0;
+      wake.current();
     });
     watch.observe(box.current!);
-    return () => { watch.disconnect(); cancelAnimationFrame(frame); paint(0, 0); };
-  }, [allowed, moving]);
+    return () => { watch.disconnect(); cancelAnimationFrame(frame); wake.current = () => {}; paint(0, 0); };
+  }, [allowed]);
 
   const place = (e: PointerEvent) => {
     const r = box.current!.getBoundingClientRect();
@@ -139,14 +159,14 @@ export function GraphView({ pages, teams, focus, still, label }: Props) {
           d.moved = true;
           move(d.id, p.x, p.y);
         }}
-        onPointerLeave={() => { drag.current = null; setHover(undefined); }}>
+        onPointerLeave={() => { drag.current = null; setOver(undefined); }}>
         {lines}
         {shown.map((q) => (
           <a key={q.id} data-page={q.id} href={`#p-${q.id}`} draggable={false} aria-label={page.get(q.id)?.title}
             style={{ '--dot': color.get(q.group) } as CSSProperties}
             data-dim={!!active && !near.has(q.id)} data-focus={q.id === focus}
-            onPointerEnter={() => { if (!drag.current) setHover(q.id); }} onPointerOut={() => { if (!drag.current) setHover(undefined); }}
-            onFocus={() => setHover(q.id)} onBlur={() => setHover(undefined)}
+            onPointerEnter={() => { if (!drag.current) setOver(q.id); }} onPointerOut={() => { if (!drag.current) setOver(undefined); }}
+            onFocus={() => setFocused(q.id)} onBlur={() => setFocused(undefined)}
             onDragStart={(e) => e.preventDefault()}
             onPointerDown={(e) => { drag.current = { id: q.id, moved: false, ...place(e) }; }}
             onClick={(e) => { if (drag.current?.moved) e.preventDefault(); drag.current = null; }}>
@@ -159,7 +179,7 @@ export function GraphView({ pages, teams, focus, still, label }: Props) {
       </svg>
       {allowed && (
         <button className="icon-button motion" aria-label={moving ? 'Pause the movement' : 'Play the movement'} title={moving ? 'Pause the movement' : 'Play the movement'}
-          onClick={() => { setMoving(!moving); try { localStorage.setItem(KEY, moving ? 'off' : 'on'); } catch { /* The choice then lasts until the page closes. */ } }}>
+          onClick={() => setMotion(!moving)}>
           <Icon name={moving ? 'pause' : 'play'} />
         </button>
       )}

@@ -26,8 +26,8 @@ export interface Node { id: string; group: string; /** Width in pixels kept clea
 
 const TOP = 14, BOTTOM = 32, ROW = 36;
 
-/** Repeatable layout: the same pages always give the same picture. */
-export function layout(nodes: readonly Node[], edges: Edge[], w: number, h: number): Point[] {
+/** Repeatable layout: the same pages always give the same picture. `corner` keeps the bottom right free for a button. */
+export function layout(nodes: readonly Node[], edges: Edge[], w: number, h: number, corner = 0): Point[] {
   const groups = [...new Set(nodes.map((n) => n.group))];
   const points = nodes.map((n, i) => {
     const angle = (groups.indexOf(n.group) / groups.length) * Math.PI * 2 + i * 0.37;
@@ -64,7 +64,8 @@ export function layout(nodes: readonly Node[], edges: Edge[], w: number, h: numb
   const [x0, dx] = span(points.map((q) => q.x)), [y0, dy] = span(points.map((q) => q.y));
   const inside = (q: Point, i: number) => {
     q.x = Math.min(w - room[i] / 2 - 4, Math.max(room[i] / 2 + 4, q.x));
-    q.y = Math.min(h - BOTTOM, Math.max(TOP, q.y));
+    const reaches = corner > 0 && q.x + room[i] / 2 > w - corner;
+    q.y = Math.min(h - BOTTOM - (reaches ? corner : 0), Math.max(TOP, q.y));
   };
   points.forEach((q, i) => {
     q.x = 40 + ((q.x - x0) / dx) * (w - 80); q.y = TOP + ((q.y - y0) / dy) * (h - TOP - BOTTOM);
