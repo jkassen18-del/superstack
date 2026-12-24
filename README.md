@@ -11,8 +11,8 @@ and a site for each team, so people can find, write and share what they know.
 ## Purpose
 
 - **One place to look.** Search every page you may read, whichever team wrote it.
-- **Each team owns its site.** Teams choose their own look and write their own
-  pages, without a developer.
+- **Each team owns its site.** Owners choose its look and the team writes its
+  own pages, without a developer.
 - **Easy to write.** Type and see the finished page. Markdown is optional.
 - **Clear access.** Every page shows who can read it.
 - **Open format.** Pages are plain Markdown, so you can take them elsewhere.
@@ -31,7 +31,7 @@ Open the address that the last command prints.
 | Command | What it does |
 |---|---|
 | `npm run dev` | Runs the interface and updates it as you change the code |
-| `npm run preview` | Builds the app and runs it with its API |
+| `npm run preview` | Builds the app and runs it as it would be served |
 | `npm run build` | Checks the types and builds the app into `dist/` |
 | `npm test` | Runs the tests |
 
@@ -43,8 +43,9 @@ Open the address that the last command prints.
    and how its pages connect.
 3. **Write a page.** Choose **New page** on a team site and pick a template, or
    open a page and choose **Edit**.
-4. **Share it.** Choose **Share** to set who can read the page and to add people.
-5. **Publish it.** A draft stays private to you until you publish it.
+4. **Publish it.** A draft stays private to you until you publish it. Choose who
+   can read it as you publish.
+5. **Share it.** Choose **Share** to add people or change who can read the page.
 
 ### Who can do what
 
@@ -92,8 +93,8 @@ Open the address that the last command prints.
 
 ### Team sites
 
-- Each site has its own colour, banner and description.
-- Each team's APIs appear only on that team's site.
+- Each site has its own colour, banner and description, which an owner can change.
+- Each team's APIs are kept on that team's site.
 
 ### Finding and connecting
 
@@ -105,7 +106,7 @@ Open the address that the last command prints.
 ### Working together
 
 - Comment on a page or on selected text, reply, and mark a comment as resolved.
-- Add labels, and watch pages that matter to you.
+- Add labels, and mark pages to watch.
 
 ### API reference
 
@@ -125,6 +126,7 @@ Open the address that the last command prints.
 - The access rules above, enforced on the server
 - Export to PDF, Word and Excel
 - A connection for AI assistants, which can write drafts but never publish
+- Notifications for pages you watch
 - Proposed changes with review, and edit protection for important pages
 
 ## Security
