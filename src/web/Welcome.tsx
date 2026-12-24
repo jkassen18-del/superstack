@@ -13,7 +13,9 @@ export function Welcome() {
   const pages = published.filter((x) => x.team === SITE), page = pages.find((x) => x.id === 'about'), rest = pages.filter((x) => x.id !== 'about');
   const doc = useDoc(SITE);
   const [editing, setEditing] = useState(false);
-  const turn = (on: boolean) => { setEditing(on); if (on) requestAnimationFrame(() => document.getElementById('sheet')?.scrollIntoView({ block: 'start' })); else focusSoon('#edit-sheet', true); };
+  const turn = (on: boolean) => { setEditing(on); if (!on) focusSoon('#edit-sheet', true); };
+  /** The editor loads when it is first needed, so moving to it waits until it is there. */
+  const ready = (text: HTMLElement) => { document.getElementById('sheet')?.scrollIntoView({ block: 'start' }); text.focus({ preventScroll: true }); };
   return (
     <div className="welcome">
       <section className="welcome-top">
@@ -30,7 +32,7 @@ export function Welcome() {
             {editing ? <button className="button" onClick={() => turn(false)}>Done</button> : <button className="button" id="edit-sheet" onClick={() => turn(true)}>Edit</button>}</header>
           {editing ? (
             <Boundary reset="" fallback={<p className="hint wide">This page cannot be shown in the editor.</p>}>
-              <Suspense fallback={<p className="hint wide" role="status">Opening the editor</p>}><VisualEditor body={page.body} onChange={(body) => changePage(page.id, { body })} preview={doc} titles={published.map((x) => x.title)} /></Suspense>
+              <Suspense fallback={<p className="hint wide" role="status">Opening the editor</p>}><VisualEditor onReady={ready} body={page.body} onChange={(body) => changePage(page.id, { body })} preview={doc} titles={published.map((x) => x.title)} /></Suspense>
             </Boundary>
           ) : <div className="doc">{doc(page.body)}</div>}
         </section>

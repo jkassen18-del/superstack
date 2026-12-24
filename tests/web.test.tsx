@@ -12,6 +12,7 @@ import { sampleSpec } from '../src/web/api-sample';
 import { canEdit, canRead, newApi, startApis, StoreProvider } from '../src/web/state';
 import { at, parseRoute } from '../src/web/address';
 import { files } from '../src/web/files';
+import { parse } from '../src/web/parse';
 import { MainButton } from '../src/web/MainButton';
 import { SiteView } from '../src/web/views';
 
@@ -199,11 +200,22 @@ describe('addresses', () => {
   });
 });
 
+describe('website pages', () => {
+  it('show what they describe', () => {
+    const kinds = parse(website.find((x) => x.id === 'visuals')!.body).map((b) => b.type);
+    expect(kinds).toContain('chart');
+    expect(kinds).toContain('diagram');
+    // A fence with the name of a block is a block written the wrong way.
+    for (const x of website) expect(x.body, x.id).not.toMatch(/```(chart|table|note|details)/);
+  });
+});
+
 describe('very large tables', () => {
   it('are shown as text by the page view', () => {
     const start = performance.now(), html = renderToStaticMarkup(<Markdown body={`Intro\n\n|${'a|'.repeat(5000)}\n${'|\n'.repeat(5000)}`} link={() => null} embed={() => null} />);
     expect(html).not.toContain('<table');
     expect(html).toContain('too large to show as a table');
+    expect(renderToStaticMarkup(<Markdown body={`:::chart bar Sales\n|${'a|'.repeat(70)}\n${'|\n'.repeat(70)}:::`} link={() => null} embed={() => null} />)).toContain('<strong>Sales</strong>');
     expect(performance.now() - start).toBeLessThan(2000);
     const many = renderToStaticMarkup(<Markdown body={`|${'a|'.repeat(60)}\n${'|\n'.repeat(60)}\n`.repeat(50)} link={() => null} embed={() => null} />);
     expect(many.match(/<table/g)!.length).toBe(5);

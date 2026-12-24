@@ -57,7 +57,7 @@ function Shell() {
   }, []);
   const mine = app.teams.filter((t) => t.role !== 'none' && t.id !== SITE), others = app.teams.filter((t) => t.role === 'none');
   const name = page?.title ?? operation?.summary ?? api?.title ?? (site && (inApis ? `${site.name} APIs` : site.name)) ?? ({ welcome: 'Super Stack', home: 'Home', graph: 'Graph', drafts: 'Drafts' } as Record<string, string>)[route.view] ?? 'Not found';
-  useEffect(() => { document.title = route.view === 'welcome' ? TAGLINE : `${name} | Super Stack`; }, [name, route]);
+  useEffect(() => { document.title = route.view === 'welcome' ? TAGLINE : `${page && route.view === 'edit' ? 'Edit ' : ''}${name} | Super Stack`; }, [name, page, route]);
 
   const nav = (hash: string, label: string, icon: 'home' | 'graph' | 'drafts', count?: number) => (
     <a href={at(hash)} aria-current={route.view === icon ? 'page' : undefined}><Icon name={icon === 'drafts' ? 'draft' : icon} />{label}{!!count && <small>{count}</small>}</a>

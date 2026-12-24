@@ -25,6 +25,9 @@ export function toNumber(cell: string): { value: number | null; before: string; 
 }
 
 /** Returns the chart, or a sentence that tells the author what to change. */
+/** The words after the kind of chart. */
+export const chartTitle = (heading: string) => heading.trim().replace(new RegExp(`^(?:${kinds.join('|')})\\b\\s*`, 'i'), '');
+
 export function readChart(heading: string, rows: string[][]): ChartData | string {
   const [word = '', ...rest] = heading.trim().split(/\s+/);
   const kind = kinds.find((k) => k === word.toLowerCase());
