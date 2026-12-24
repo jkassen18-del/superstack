@@ -9,7 +9,8 @@
 ## Scope
 
 A self-hosted documentation and knowledge platform: a main hub and one site per
-team (`/d/<team>`), Markdown pages with versions, wiki links and videos, page
+team (`/d/<team>`), Markdown pages with versions, wiki links, videos, charts and
+diagrams, page
 visibility and roles, sign-in with MFA and later SSO, permission-aware search
 and graph, PDF/DOCX/XLSX export, a remote MCP server whose writes are drafts, an
 API section on team sites with OpenAPI import and a request console, and page

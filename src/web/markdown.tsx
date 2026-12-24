@@ -1,4 +1,7 @@
 import type { ReactNode } from 'react';
+import { Boundary } from './Boundary';
+import { Chart } from './Chart';
+import { Diagram } from './Diagram';
 
 /**
  * Preview renderer. It builds React elements from a short list of blocks and never
@@ -9,6 +12,8 @@ export type LinkRenderer = (title: string, label: string, key: string) => ReactN
 export type EmbedRenderer = (kind: 'video' | 'api', value: string) => ReactNode;
 
 const STATUS = /^\{status:([^|}]+)(?:\|(grey|blue|green|amber|red))?\}$/;
+/** Blocks that run until a line of `:::`. */
+const OPENS = /^:::(details|chart)\b/;
 const PANEL = /^\[!(NOTE|TIP|WARNING)\]\s*/;
 
 const INLINE = /(\{status:[^}]+\}|\[\[[^\]]+\]\]|\[[^\]]+\]\([^)\s]+\)|\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
@@ -31,7 +36,7 @@ export function headings(body: string): { text: string; id: string }[] {
   return body.split('\n').flatMap((line) => {
     if (line.startsWith('```')) { code = !code; return []; }
     if (code) return [];
-    if (line.startsWith(':::details')) depth++;
+    if (OPENS.test(line)) depth++;
     else if (line.trim() === ':::') depth = Math.max(0, depth - 1);
     const text = line.slice(3).trim();
     return !depth && line.startsWith('## ') ? [{ text, id: id(text) }] : [];
@@ -72,6 +77,19 @@ export function Markdown({ body, link, embed, prefix, level = 0 }: { body: strin
     while (i < lines.length && test(lines[i])) found.push(lines[i++]);
     return found;
   };
+  /** Draws a table, and returns its cells for a chart. Only the second row can be the line under the headings. */
+  const table = (rows: string[], key: string): [ReactNode, string[][]] => {
+    if (!rows.length || RULE.test(rows[0])) return [rows.length > 0 && <p key={key}>{rows.join(' ')}</p>, []];
+    const all = rows.filter((l, n) => n !== 1 || !RULE.test(l)).map(cells);
+    const [head, ...rest] = all;
+    return [
+      <div key={key} className="table" tabIndex={0} role="region" aria-label="Table">
+        <table>
+          <thead><tr>{head.map((c, n) => <th key={n} scope="col">{inline(c, link)}</th>)}</tr></thead>
+          <tbody>{rest.map((r, n) => <tr key={n}>{r.map((c, m) => <td key={m}>{inline(c, link)}</td>)}</tr>)}</tbody>
+        </table>
+      </div>, all];
+  };
   let i = 0;
   while (i < lines.length) {
     const line = lines[i], key = `b${i}`;
@@ -80,7 +98,8 @@ export function Markdown({ body, link, embed, prefix, level = 0 }: { body: strin
       i++;
       const code = take((l) => !l.startsWith('```'));
       i++;
-      out.push(<pre key={key} tabIndex={0}><code>{code.join('\n')}</code></pre>);
+      const source = code.join('\n'), diagram = /^```mermaid(?:\s+(.*))?$/.exec(line.trimEnd());
+      out.push(diagram ? <Diagram key={key} source={source} title={(diagram[1] ?? '').trim()} /> : <pre key={key} tabIndex={0}><code>{source}</code></pre>);
     } else if (/^#{2,3} /.test(line)) {
       const text = line.replace(/^#+ /, '').trim();
       out.push(line.startsWith('###') ? <h3 key={key}>{inline(text, link)}</h3> : <h2 key={key} id={id(text)} tabIndex={-1}>{inline(text, link)}</h2>);
@@ -92,18 +111,7 @@ export function Markdown({ body, link, embed, prefix, level = 0 }: { body: strin
         ? <aside key={key} className="note" data-kind={panel} aria-label={panel}><p>{panel !== 'note' && <strong>{panel === 'tip' ? 'Tip: ' : 'Warning: '}</strong>}{inline(text.replace(PANEL, ''), link)}</p></aside>
         : <blockquote key={key}><p>{inline(text, link)}</p></blockquote>);
     } else if (line.startsWith('|')) {
-      const rows = take((l) => l.startsWith('|'));
-      // Only the second row can be the line under the headings. Anything else is content.
-      if (RULE.test(rows[0])) { out.push(<p key={key}>{rows.join(' ')}</p>); continue; }
-      const [head, ...rest] = rows.filter((l, n) => n !== 1 || !RULE.test(l)).map(cells);
-      out.push(
-        <div key={key} className="table" tabIndex={0} role="region" aria-label="Table">
-          <table>
-            <thead><tr>{head.map((c, n) => <th key={n} scope="col">{inline(c, link)}</th>)}</tr></thead>
-            <tbody>{rest.map((r, n) => <tr key={n}>{r.map((c, m) => <td key={m}>{inline(c, link)}</td>)}</tr>)}</tbody>
-          </table>
-        </div>,
-      );
+      out.push(table(take((l) => l.startsWith('|')), key)[0]);
     } else if (/^- \[[ x]\] /.test(line)) {
       out.push(
         <ul key={key} className="checks">
@@ -117,11 +125,20 @@ export function Markdown({ body, link, embed, prefix, level = 0 }: { body: strin
       out.push(<ul key={key}>{take((l) => l.startsWith('- ')).map((l, n) => <li key={n}>{inline(l.slice(2), link)}</li>)}</ul>);
     } else if (/^\d+\. /.test(line)) {
       out.push(<ol key={key}>{take((l) => /^\d+\. /.test(l)).map((l, n) => <li key={n}>{inline(l.replace(/^\d+\. /, ''), link)}</li>)}</ol>);
+    } else if (/^:::chart\b/.test(line)) {
+      i++;
+      take((l) => !l.trim());
+      const [shown, rows] = table(take((l) => l.startsWith('|')), 'table');
+      const after = i;
+      take((l) => !l.trim());
+      // Without a closing line the chart ends with its table, so the rest of the page is kept.
+      if (lines[i]?.trim() === ':::') i++; else i = after;
+      out.push(<Boundary key={key} reset={`${line}${JSON.stringify(rows)}`} fallback={shown}><Chart heading={line.slice(8)} rows={rows} table={shown} /></Boundary>);
     } else if (line.startsWith(':::details')) {
       i++;
       const from = i;
       for (let depth = 1; i < lines.length; i++) {
-        if (lines[i].startsWith(':::details')) depth++;
+        if (OPENS.test(lines[i])) depth++;
         else if (lines[i].trim() === ':::' && !--depth) break;
       }
       const inner = lines.slice(from, i++);
