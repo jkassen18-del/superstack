@@ -1,8 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
-import { edgesOf, layout, type Point } from './graph';
+import { curve, drift, edgesOf, layout, type Point } from './graph';
+import { Icon } from './icons';
 import type { Page, Team } from './sample';
 
 interface Props { pages: Page[]; teams: Team[]; focus?: string; still?: boolean; label: string }
+
+const REDUCED = '(prefers-reduced-motion: reduce)';
+/** Moving many pages at once would use too much power. */
+const MOST = 120;
+const KEY = 'graph-motion';
+const remembered = () => { try { return localStorage.getItem(KEY) !== 'off'; } catch { return true; } };
 
 /** Interactive graph, or a quiet picture of one when `still` is set. */
 export function GraphView({ pages, teams, focus, still, label }: Props) {
@@ -30,6 +37,15 @@ export function GraphView({ pages, teams, focus, still, label }: Props) {
     return () => watch.disconnect();
   }, []);
 
+  const [moving, setMoving] = useState(remembered);
+  const [allowed, setAllowed] = useState(false);
+  useEffect(() => {
+    const query = matchMedia(REDUCED), look = () => setAllowed(!still && pages.length <= MOST && !query.matches);
+    look();
+    query.addEventListener('change', look);
+    return () => query.removeEventListener('change', look);
+  }, [still, pages.length]);
+
   const shown = points.length === start.length && points.every((q, i) => q.id === start[i].id) ? points : start;
   const at = new Map(shown.map((q) => [q.id, q]));
   const page = new Map(pages.map((x) => [x.id, x]));
@@ -38,6 +54,46 @@ export function GraphView({ pages, teams, focus, still, label }: Props) {
   for (const { from, to } of edges) { degree.set(from, (degree.get(from) ?? 0) + 1); degree.set(to, (degree.get(to) ?? 0) + 1); }
   const active = hover ?? focus;
   const near = new Set(active ? [active, ...edges.flatMap((l) => (l.from === active ? [l.to] : l.to === active ? [l.from] : []))] : []);
+
+  // Pages drift a little and settle when someone points at one, so it is easy to select.
+  // The drift is written straight to the drawing: rendering the whole graph each frame would be slow.
+  const busy = useRef(false);
+  busy.current = !!hover;
+  const now = useRef(shown);
+  now.current = shown;
+  useEffect(() => {
+    if (!allowed || !moving) return;
+    let frame = 0, last = 0, time = 0, force = 0, visible = false;
+    const step = (stamp: number) => {
+      frame = requestAnimationFrame(step);
+      const wait = Math.min(stamp - last, 50);
+      last = stamp;
+      const calm = busy.current || drag.current;
+      if (calm && force === 0) return;
+      time += wait / 1000;
+      force = Math.max(0, Math.min(1, force + (calm ? -wait / 250 : wait / 1500)));
+      paint(time, force);
+    };
+    const paint = (at: number, size: number) => {
+      const spots = new Map(now.current.map((q, i) => { const [x, y] = drift(i, at); return [q.id, { x: q.x + x * size, y: q.y + y * size, dx: x * size, dy: y * size }]; }));
+      box.current?.querySelectorAll<SVGElement>('[data-page]').forEach((el) => {
+        const spot = spots.get(el.dataset.page!);
+        if (spot) el.setAttribute('transform', `translate(${spot.dx.toFixed(2)} ${spot.dy.toFixed(2)})`);
+      });
+      box.current?.querySelectorAll<SVGElement>('[data-from]').forEach((el) => {
+        const a = spots.get(el.dataset.from!), b = spots.get(el.dataset.to!);
+        if (a && b) el.setAttribute('d', curve(a, b));
+      });
+    };
+    const watch = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting === visible) return;
+      visible = entry.isIntersecting;
+      cancelAnimationFrame(frame);
+      if (visible) frame = requestAnimationFrame((stamp) => { last = stamp; step(stamp); });
+    });
+    watch.observe(box.current!);
+    return () => { watch.disconnect(); cancelAnimationFrame(frame); paint(0, 0); };
+  }, [allowed, moving]);
 
   const place = (e: PointerEvent) => {
     const r = box.current!.getBoundingClientRect();
@@ -59,7 +115,9 @@ export function GraphView({ pages, teams, focus, still, label }: Props) {
   const lines = edges.map(({ from, to }) => {
     const a = at.get(from), b = at.get(to);
     if (!a || !b) return null;
-    return <line key={`${from} ${to}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} data-on={!!active && (from === active || to === active)} />;
+    const on = !!active && (from === active || to === active), path = { d: curve(a, b), 'data-from': from, 'data-to': to };
+    const blend = { '--from': color.get(a.group), '--to': color.get(b.group) } as CSSProperties;
+    return <g key={`${from} ${to}`} style={blend}><path className="link" {...path} data-on={on} />{on && allowed && moving && <path className="flow" {...path} />}</g>;
   });
   const radius = (id: string) => 4.5 + Math.min(degree.get(id) ?? 0, 9) * (still ? 0.9 : 0.85);
 
@@ -84,7 +142,7 @@ export function GraphView({ pages, teams, focus, still, label }: Props) {
         onPointerLeave={() => { drag.current = null; setHover(undefined); }}>
         {lines}
         {shown.map((q) => (
-          <a key={q.id} href={`#p-${q.id}`} draggable={false} aria-label={page.get(q.id)?.title}
+          <a key={q.id} data-page={q.id} href={`#p-${q.id}`} draggable={false} aria-label={page.get(q.id)?.title}
             style={{ '--dot': color.get(q.group) } as CSSProperties}
             data-dim={!!active && !near.has(q.id)} data-focus={q.id === focus}
             onPointerEnter={() => { if (!drag.current) setHover(q.id); }} onPointerOut={() => { if (!drag.current) setHover(undefined); }}
@@ -93,11 +151,18 @@ export function GraphView({ pages, teams, focus, still, label }: Props) {
             onPointerDown={(e) => { drag.current = { id: q.id, moved: false, ...place(e) }; }}
             onClick={(e) => { if (drag.current?.moved) e.preventDefault(); drag.current = null; }}>
             <circle className="hit" cx={q.x} cy={q.y} r="18" />
+            <circle className="glow" cx={q.x} cy={q.y} r={radius(q.id) + 5} />
             <circle className="dot" cx={q.x} cy={q.y} r={radius(q.id)} />
             {(roomy || near.has(q.id) || (!active && (degree.get(q.id) ?? 0) >= 6)) && <text x={q.x} y={q.y + radius(q.id) + 15}>{page.get(q.id)?.title}</text>}
           </a>
         ))}
       </svg>
+      {allowed && (
+        <button className="icon-button motion" aria-label={moving ? 'Pause the movement' : 'Play the movement'} title={moving ? 'Pause the movement' : 'Play the movement'}
+          onClick={() => { setMoving(!moving); try { localStorage.setItem(KEY, moving ? 'off' : 'on'); } catch { /* The choice then lasts until the page closes. */ } }}>
+          <Icon name={moving ? 'pause' : 'play'} />
+        </button>
+      )}
     </div>
   );
 }

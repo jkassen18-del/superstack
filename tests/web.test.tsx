@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { blocks, templates } from '../src/web/blocks';
-import { edgesOf, layout, linkTitles } from '../src/web/graph';
+import { curve, drift, edgesOf, layout, linkTitles } from '../src/web/graph';
 import { headings, Markdown, safeHref } from '../src/web/markdown';
 import { pages, teams, type Page, type Role, type Visibility } from '../src/web/sample';
 import { Endpoint } from '../src/web/ApiView';
@@ -185,6 +185,19 @@ describe('links between pages', () => {
   it('omits links to pages the viewer was not given', () => {
     const visible = [{ id: 'a', title: 'A', body: '[[B]] [[Hidden]]' }, { id: 'b', title: 'B', body: '[[A]]' }];
     expect(edgesOf(visible)).toEqual([{ from: 'a', to: 'b' }]);
+  });
+
+  it('curves links between their pages, even when two share a place', () => {
+    expect(curve({ x: 0, y: 0 }, { x: 100, y: 0 })).toBe('M0 0Q50 13 100 0');
+    expect(curve({ x: 5, y: 5 }, { x: 5, y: 5 })).toBe('M5 5Q5 5 5 5');
+  });
+
+  it('keeps drifting pages within 4 pixels, moving slowly', () => {
+    for (let i = 0; i < 40; i++) for (let t = 0; t < 60; t += 0.7) {
+      const [x, y] = drift(i, t), [x2, y2] = drift(i, t + 0.1);
+      expect(Math.max(Math.abs(x), Math.abs(y))).toBeLessThanOrEqual(4);
+      expect(Math.hypot(x - x2, y - y2)).toBeLessThan(0.4);
+    }
   });
 
   it('lays the graph out the same way each time, inside its frame', () => {
