@@ -16,3 +16,6 @@ added with the issue that first needs them. Adapters for other hosts implement
 `src/shared/ports.ts`.
 
 Open: Pages against Workers static assets (OFF-144).
+
+Access rules: `docs/decisions/0003-central-authorisation.md`. Risks and required
+security tests: `docs/threat-model.md`.
