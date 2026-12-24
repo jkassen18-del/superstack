@@ -272,7 +272,7 @@ export function EditView({ page }: { page: Page }) {
     if (!document.execCommand('insertText', false, before + text + after)) update(title, body.slice(0, a) + before + text + after + body.slice(b));
     requestAnimationFrame(() => el.setSelectionRange(start, start + text.length));
   };
-  const found = slash ? blocks.filter((x) => x.name.toLowerCase().includes(slash.query.toLowerCase()))
+  const found = slash ? blocks.filter((x) => (slash.query || !x.more) && x.name.toLowerCase().includes(slash.query.toLowerCase()))
     .sort((a, b) => Number(b.name.toLowerCase().startsWith(slash.query.toLowerCase())) - Number(a.name.toLowerCase().startsWith(slash.query.toLowerCase()))) : [];
   /** Opens the block menu when a line starts with `/`. */
   const look = () => {
@@ -298,7 +298,7 @@ export function EditView({ page }: { page: Page }) {
           <label className="sr" htmlFor="title">Title</label>
           <input id="title" value={title} onChange={(e) => update(e.target.value, body)} placeholder="Page title" />
           <div className="tools" role="toolbar" aria-label="Insert">
-            {blocks.map((x) => <button key={x.name} title={x.about} onClick={() => insert(x)}>{x.name}</button>)}
+            {blocks.filter((x) => !x.more).map((x) => <button key={x.name} title={x.about} onClick={() => insert(x)}>{x.name}</button>)}
           </div>
           <label className="sr" htmlFor="body">Page text in Markdown</label>
           <div className="area">

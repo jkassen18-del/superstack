@@ -8,6 +8,9 @@
   --edge: light-dark(#8f8f8f, #7a7a7a);
   --ink: light-dark(#171717, #ededed);
   --soft: light-dark(#5c5c5c, #a1a1a1);
+  /* Chart colours, in an order that keeps neighbours apart for colour-blind readers. Do not reorder. */
+  --c1: light-dark(#257de0, #338ced); --c2: light-dark(#f47230, #e76624); --c3: light-dark(#00b894, #00a888); --c4: light-dark(#f2a600, #d28e05);
+  --c5: light-dark(#ee7fac, #e24d8b); --c6: light-dark(#008a17, #0aac23); --c7: light-dark(#6a4ce2, #9887ef); --c8: light-dark(#ec4647, #eb6263);
   --tint: 85%;
   --shadow: 0 1px 2px rgb(0 0 0 / .06), 0 16px 48px -12px rgb(0 0 0 / .28);
   --ease: cubic-bezier(.2, .8, .2, 1);
@@ -205,6 +208,25 @@ main { margin: 8px 8px 8px 0; background: var(--bg); border: 1px solid var(--lin
 .video button:hover > span { transform: scale(1.07); }
 .video small { color: #fff; }
 .video button:focus-visible { outline: 3px solid #fff; outline-offset: -8px; }
+
+/* Charts and diagrams */
+.chart, .diagram { margin-inline: 0; min-width: 0; }
+.chart > * + *, .diagram > * + * { margin-top: 12px; }
+.chart figcaption, .diagram figcaption { font-weight: 600; }
+.c-plot { flex: 1; min-width: 0; } .c-plot > div { position: relative; border-radius: 6px; touch-action: pan-y; } .c-plot svg { display: block; overflow: visible; }
+.c-plot line { stroke: var(--line); } .c-plot .c-hair { stroke: var(--edge); }
+.c-plot text { fill: var(--soft); font-size: 12px; font-variant-numeric: tabular-nums; } .c-plot .c-value { fill: var(--ink); } .c-plot .c-total { fill: var(--ink); font-size: 22px; font-weight: 600; font-variant-numeric: normal; }
+.c-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.c-plot circle, .c-slice { stroke: var(--bg); stroke-width: 2; } .c-band { fill: var(--hover); }
+.c-key { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 14px; } .doc .chart .c-key { padding: 0; list-style: none; } .doc .c-key li { display: flex; align-items: center; gap: 8px; margin: 0; }
+.c-key li::before { content: ''; flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--k); } .c-key [data-line]::before { width: 16px; height: 2px; border-radius: 1px; }
+.c-row { display: flex; flex-wrap: wrap; align-items: center; gap: 20px 36px; } .chart:is([data-kind='pie'], [data-kind='doughnut']) .c-plot { flex: 0 1 260px; }
+.c-key[data-list] { flex: 1 1 200px; display: grid; } .c-key[data-list] span { margin-left: auto; font-variant-numeric: tabular-nums; } .c-key[data-list] li { padding: 5px 0; border-bottom: 1px solid var(--line); }
+.c-tip { position: absolute; z-index: 4; display: grid; gap: 2px; width: max-content; max-width: 210px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--raise); box-shadow: var(--shadow); font-size: 13px; line-height: 1.45; pointer-events: none; translate: 14px 0; } .c-tip[data-side='left'] { translate: calc(-100% - 14px) 0; } .c-tip[hidden] { display: none; }
+.c-tip b { font-weight: 500; } .c-tip span { color: var(--soft); } .c-tip span::before { content: ''; display: inline-block; width: 12px; height: 3px; margin-right: 7px; border-radius: 2px; background: var(--k); vertical-align: middle; } .c-tip strong { color: var(--ink); }
+.d-plot { overflow-x: auto; padding: 20px; border: 1px solid var(--line); border-radius: 8px; } .d-plot img { display: block; height: auto; margin-inline: auto; }
+.chart-fault { padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); } .chart-fault > * + * { margin-top: 10px; }
+@media (forced-colors: active) { .c-plot svg, .c-key li::before, .c-tip span::before { forced-color-adjust: none; } }
 
 /* Editor */
 .editor { height: calc(100vh - 18px); display: flex; flex-direction: column; }

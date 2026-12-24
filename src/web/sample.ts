@@ -169,6 +169,15 @@ If a release causes trouble, move to [[Incident response]]. Service owners are l
 
 The web app, the API and the job runner are owned by the platform group. Supplier systems are listed in [[Suppliers]].
 
+\`\`\`mermaid How a request travels
+flowchart TD
+  P[Person] --> W[Web app]
+  W --> A[API]
+  A --> D[(Database)]
+  A --> Q[Job runner]
+  Q --> S[Supplier systems]
+\`\`\`
+
 ## Conventions
 
 Interfaces follow [[Interface components]]. Running costs are tracked in [[Budgets]].`),
@@ -216,7 +225,17 @@ If you are on the rota, arrange cover first: see [[On-call]].`, { guide: true })
   p('travel', 'operations', 'Travel', 'company', 'Tomas Varga', '25 Nov', `Book early, choose the train where you can and claim it back through [[Expenses]].`, { guide: true }),
 
   p('expenses', 'finance', 'Expenses', 'company', 'Leila Haddad', '20 Dec', `Send receipts within 30 days. Trips are covered in [[Travel]] and hardware in [[Equipment]].`, { guide: true }),
-  p('budgets', 'finance', 'Budgets', 'company', 'Leila Haddad', '8 Dec', `Each team owner holds a budget and reviews it monthly. Day-to-day spending goes through [[Expenses]].`, { guide: true }),
+  p('budgets', 'finance', 'Budgets', 'company', 'Leila Haddad', '8 Dec', `Each team owner holds a budget and reviews it monthly. Day-to-day spending goes through [[Expenses]].
+
+:::chart bar Spent so far this year, by team
+| Team | Spent |
+|---|---|
+| Engineering | 61% |
+| Design | 48% |
+| People | 55% |
+| Operations | 72% |
+| Finance | 39% |
+:::`, { guide: true }),
   p('month-end', 'finance', 'Month end', 'company', 'Leila Haddad', '30 Nov', `The five-day calendar for closing the books. It depends on [[Expenses]] and [[Suppliers]] being up to date, then feeds [[Budgets]].`),
 
   p('components', 'design', 'Interface components', 'company', 'Priya Raman', '17 Dec', `The parts we build screens from, and when to use each one. Words inside them follow [[Writing for the product]].`, { guide: true }),
@@ -225,6 +244,117 @@ If you are on the rota, arrange cover first: see [[On-call]].`, { guide: true })
 ## Errors
 
 Name the problem, then the way out. The [[Interface components]] page shows where each message goes. Our tone follows [[How we work]].`, { guide: true }),
+  p('charts', 'design', 'Charts and diagrams', 'company', 'Priya Raman', '20 Dec', `Use a chart to show numbers and a diagram to show how things connect. In the editor, type / and a name, such as /line or /timeline.
+
+## Numbers over time
+
+A line shows change. Keep the number of lines small.
+
+:::chart line Support requests each month
+| Month | New | Solved |
+|---|---|---|
+| July | 310 | 290 |
+| August | 284 | 301 |
+| September | 402 | 356 |
+| October | 455 | 430 |
+| November | 438 | 461 |
+| December | 371 | 389 |
+:::
+
+An area shows volume.
+
+:::chart area Pages read each week
+| Week | Readers |
+|---|---|
+| 45 | 820 |
+| 46 | 940 |
+| 47 | 1,120 |
+| 48 | 1,075 |
+| 49 | 1,310 |
+| 50 | 1,420 |
+| 51 | 1,180 |
+:::
+
+## Comparing amounts
+
+:::chart bar Pages by team
+| Team | Pages |
+|---|---|
+| Engineering | 64 |
+| People | 41 |
+| Operations | 28 |
+| Finance | 22 |
+| Design | 35 |
+:::
+
+:::chart stacked Requests by channel
+| Quarter | Email | Chat | Phone |
+|---|---|---|---|
+| Spring | 220 | 180 | 90 |
+| Summer | 190 | 260 | 70 |
+| Autumn | 170 | 340 | 55 |
+| Winter | 150 | 390 | 40 |
+:::
+
+## Shares of a whole
+
+:::chart doughnut Where design time goes
+| Work | Hours |
+|---|---|
+| New features | 62 |
+| Research | 28 |
+| Fixes | 19 |
+| Reviews | 11 |
+:::
+
+## How two things relate
+
+:::chart scatter Page length and reading time
+| Words | Minutes |
+|---|---|
+| 180 | 0.9 |
+| 320 | 1.4 |
+| 450 | 2.4 |
+| 610 | 2.6 |
+| 780 | 3.9 |
+| 940 | 4.1 |
+| 1,200 | 5.8 |
+:::
+
+## How things connect
+
+\`\`\`mermaid From idea to release
+flowchart TD
+  I[Idea] --> R[Research]
+  R --> S{Worth doing?}
+  S -->|Yes| D[Design]
+  S -->|No| N[Note why]
+  D --> T[Test with people]
+  T --> D
+  T --> B[Build]
+\`\`\`
+
+\`\`\`mermaid Life of a page
+stateDiagram-v2
+  [*] --> Draft
+  Draft --> Published
+  Published --> Draft : new version
+  Published --> Archived
+\`\`\`
+
+\`\`\`mermaid Launch plan
+gantt
+  dateFormat YYYY-MM-DD
+  axisFormat %d %b
+  section Prepare
+  Write guides :a, 2027-01-04, 8d
+  Review :b, after a, 4d
+  section Launch
+  Pilot team :c, after b, 5d
+  Everyone :after c, 3d
+\`\`\`
+
+Words inside charts follow [[Writing for the product]].`, { guide: true }),
   p('research', 'design', 'Research notes', 'team', 'Priya Raman', '13 Dec', `What we learned from the last six conversations, and what it means for [[Interface components]] and [[Writing for the product]].`),
 
   p('draft-rollback', 'engineering', 'Rolling back a release', 'private', me, '20 minutes ago', `Use this when a release has made things worse and the cause is not obvious.
