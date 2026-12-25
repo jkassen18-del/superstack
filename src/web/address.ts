@@ -36,7 +36,8 @@ export function follow(moved: () => void) {
     const link = (e.target as Element).closest?.('a');
     if (!link || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || link.getAttribute('target')) return;
     const to = link.getAttribute('href') ?? '';
-    if (!/^\/(?!\/)/.test(to)) return;
+    // Links in the graph are SVG, which has no `origin` of its own.
+    if (!to.startsWith('/') || !URL.canParse(to, window.location.href) || new URL(to, window.location.href).origin !== window.location.origin) return;
     e.preventDefault();
     go(to);
   };

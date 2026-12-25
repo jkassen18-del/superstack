@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
-import { kinds, readChart, show, showAll, ticks, toNumber, type ChartData } from './chart';
+import { chartTitle, readChart, show, showAll, ticks, toNumber, type ChartData } from './chart';
 
 const HEIGHT = 300, TIP = 210;
 /** One series takes the team colour. Several take a fixed order that stays apart for colour-blind readers. */
@@ -155,7 +155,7 @@ function drawRound(data: ChartData, width: number, active: number | undefined): 
 export function Chart({ heading, rows, table }: { heading: string; rows: string[][]; table: ReactNode }) {
   const data = readChart(heading, rows);
   if (typeof data !== 'string') return <Drawn data={data} table={table} />;
-  const title = heading.trim().replace(new RegExp(`^(?:${kinds.join('|')})\\b\\s*`, 'i'), '');
+  const title = chartTitle(heading);
   return <div className="chart-fault">{title && <p>{title}</p>}<p><strong>This chart needs a change.</strong> {data}</p>{table}</div>;
 }
 

@@ -24,6 +24,9 @@ export function toNumber(cell: string): { value: number | null; before: string; 
   return Number.isFinite(value) ? { value, before: hit[2] ?? '', after: hit[6] } : undefined;
 }
 
+/** The words after the kind of chart. */
+export const chartTitle = (heading: string) => heading.trim().replace(new RegExp(`^(?:${kinds.join('|')})\\b\\s*`, 'i'), '');
+
 /** Returns the chart, or a sentence that tells the author what to change. */
 export function readChart(heading: string, rows: string[][]): ChartData | string {
   const [word = '', ...rest] = heading.trim().split(/\s+/);
