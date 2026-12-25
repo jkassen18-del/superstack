@@ -98,7 +98,7 @@ const room = new Plugin({
 interface Open { kind: 'block' | 'page'; from?: number; query: string; at: number; x: number; y: number; up?: boolean }
 interface Choice { name: string; about: string; block?: Block }
 
-export function VisualEditor({ body, onChange, preview, titles }: { body: string; onChange: (markdown: string) => void; preview: (markdown: string) => ReactNode; titles: string[] }) {
+export function VisualEditor({ body, onChange, preview, titles, onReady }: { body: string; onChange: (markdown: string) => void; preview: (markdown: string) => ReactNode; titles: string[]; /** Called with the text once it can be typed in. */ onReady?: (text: HTMLElement) => void }) {
   const box = useRef<HTMLDivElement>(null), view = useRef<EditorView>(null);
   const parts = useRef(new Map<number, Part>());
   const [, draw] = useReducer((n: number) => n + 1, 0);
@@ -223,6 +223,7 @@ export function VisualEditor({ body, onChange, preview, titles }: { body: string
       },
     });
     draw();
+    onReady?.(v.dom);
     return () => { v.destroy(); view.current = null; };
     // The text is read once. A new `key` starts the editor again.
   }, []);
