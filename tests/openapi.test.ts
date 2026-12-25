@@ -52,6 +52,35 @@ describe('reading a specification', () => {
     expect(heavy.operations[0].replies[0].fields.length).toBeLessThanOrEqual(400);
   });
 
+  it('shares one limit between all operations of a hostile file', () => {
+    const wide = { type: 'object', properties: Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`p${i}`, { $ref: '#/components/schemas/Mid' }])) };
+    const Mid = { type: 'object', required: Array.from({ length: 20_000 }, (_, i) => `r${i}`), properties: Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`q${i}`, { type: 'string', example: 'x'.repeat(200) }])) };
+    // Each operation has a schema of its own, so remembering results is not enough.
+    const paths = Object.fromEntries(Array.from({ length: 4000 }, (_, i) => [`/a${i}`, { get: { responses: { 200: { content: { 'application/json': { schema: { allOf: [{ $ref: '#/components/schemas/Wide' }] } } } } } } }]));
+    const before = performance.now(), source = spec({ paths, components: { schemas: { Wide: wide, Mid } } });
+    const api = parseSpec(source, 'i');
+    expect(performance.now() - before).toBeLessThan(3000);
+    expect(api.operations).toHaveLength(4000);
+    expect(api.operations.reduce((n, o) => n + o.replies[0].fields.length, 0)).toBeLessThanOrEqual(100_000);
+    expect(api.operations[0].replies[0].fields.length).toBeGreaterThan(390);
+  });
+
+  it('does the work for a shared schema once', () => {
+    const content = { 'application/json': { schema: { $ref: '#/components/schemas/S' } } };
+    const paths = { '/a': { get: { responses: { 200: { content } } } }, '/b': { get: { responses: { 200: { content } } } } };
+    const [a, b] = parseSpec(spec({ paths, components: { schemas: { S: { type: 'object', properties: { id: { type: 'string' } } } } } }), 'i').operations;
+    expect(a.replies[0].fields).toHaveLength(1);
+    expect(b.replies[0].fields).toBe(a.replies[0].fields);
+    expect(b.replies[0].example).toBe(a.replies[0].example);
+  });
+
+  it('does not repeat a very large example inside other schemas', () => {
+    const properties = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`p${i}`, { $ref: '#/components/schemas/Big' }]));
+    const content = { 'application/json': { schema: { type: 'object', properties } } };
+    const [op] = parseSpec(spec({ paths: { '/a': { post: { requestBody: { content }, responses: {} } } }, components: { schemas: { Big: { type: 'string', example: 'x'.repeat(100_000) } } } }), 'i').operations;
+    expect(op.body!.example.length).toBeLessThan(600_000);
+  });
+
   it('describes a list that contains itself', () => {
     const schemas = { V: { type: 'array', items: { $ref: '#/components/schemas/V' } }, O: { type: 'object', properties: { v: { $ref: '#/components/schemas/V' } } } };
     const responses = { 200: { content: { 'application/json': { schema: { $ref: '#/components/schemas/O' } } } } };

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { blocks } from '../src/web/blocks';
 import { kinds, readChart, show, showAll, ticks, toNumber } from '../src/web/chart';
 import { drawing as draw, MAX_DIAGRAM } from '../src/web/drawing';
-import { makeDrawer, type Drawer } from '../src/web/drawer';
+import { Again, makeDrawer, type Drawer } from '../src/web/drawer';
 import { headings, Markdown } from '../src/web/markdown';
 
 const render = (body: string) => renderToStaticMarkup(<Markdown body={body} link={(t, label, key) => <a key={key} href={`#${t}`}>{label}</a>} embed={(kind, value) => <i>{kind}: {value}</i>} />);
@@ -179,8 +179,23 @@ describe('diagram blocks', () => {
     ['a directive', '%%{init: {"x":"%\nflowchart\n"}}%%\nvenn-beta\nset A'],
     ['front matter', '---\ntitle: flowchart\n---\nvenn-beta\nset A'],
     ['another diagram', 'flowchart LR\nmermaid X {\nvenn-beta\nset A\n}'],
+    ['another diagram inside a state', 'stateDiagram-v2\nstate Q {\nmermaid X {\nvenn-beta\nset A\n}\n}'],
   ])('refuses a kind that is not in the menu, hidden in %s', async (_, source) => {
     await expect(draw(source, false)).rejects.toThrow(/Start with a kind|its own block/);
+  });
+
+  it.each([
+    ['class', 'classDiagram\nclass mermaid {\n+name string\n}'],
+    ['table', 'erDiagram\nmermaid {\nstring name\n}'],
+  ])('allows a %s with the name mermaid', async (_, source) => expect(await draw(source, false)).toContain('<svg'));
+
+  it('takes settings before the kind of diagram only', async () => {
+    const set = '%%{init: {"theme":"forest"}}%%';
+    for (const head of [set, `%% note\n\n${set}`, `---\ntitle: T\n---\n${set}\n${set}`]) expect(await draw(`${head}\nflowchart LR\nA-->B`, false), head).toContain('<svg');
+    for (const late of [`flowchart LR\nA-->B\n${set}\nB-->C`, `flowchart LR\nA-->B ${set}`, `${set}\nflowchart LR\n%% note\n${set}\nA-->B`]) await expect(draw(late, false), late).rejects.toThrow(/before the kind/);
+    const from = performance.now();
+    for (const slow of ['%%{'.repeat(3300), '%%\n'.repeat(3300), '%% \n \n'.repeat(1600)]) await draw(`${slow}flowchart LR`, false).catch(() => {});
+    expect(performance.now() - from).toBeLessThan(1500);
   });
 
   it('ignores a layout chosen by the page', async () => {
@@ -254,6 +269,47 @@ describe('drawing in a worker', () => {
     say({ svg: 'b' });
     expect(await next).toBe('b');
     const again = draw('a', false, live());
+    say({ svg: 'a' });
+    expect(await again).toBe('a');
+  });
+
+  it('keeps a worker that is still loading while someone types, then draws the last text', async () => {
+    const draw = setup();
+    for (let i = 0; i < 3; i++) {
+      const typing = new AbortController();
+      void draw(`t${i}`, false, typing.signal).catch(() => {});
+      typing.abort();
+      await vi.advanceTimersByTimeAsync(400);
+    }
+    const last = draw('last', false, live());
+    expect(made).toHaveLength(1);
+    expect(made[0].ended).toBe(false);
+    say('working');
+    say({ svg: 'old' });
+    say({ svg: 'new' });
+    expect(await last).toBe('new');
+    expect(made).toHaveLength(1);
+  });
+
+  it('still ends an unwanted slow drawing once the worker has begun', async () => {
+    const draw = setup(), left = new AbortController();
+    const gone = expect(draw('a', false, left.signal)).rejects.toThrow(/could not be drawn/);
+    left.abort();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(made[0].ended).toBe(false);
+    say('working');
+    await vi.advanceTimersByTimeAsync(400);
+    await gone;
+    expect(made[0].ended).toBe(true);
+  });
+
+  it('draws a diagram again after the worker did not load', async () => {
+    const draw = setup();
+    const failed = draw('a', false, live()).catch((e) => e);
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(await failed).toBeInstanceOf(Again);
+    const again = draw('a', false, live());
+    say('working');
     say({ svg: 'a' });
     expect(await again).toBe('a');
   });

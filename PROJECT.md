@@ -20,11 +20,16 @@ comments, labels, watching and templates.
 
 Access follows the department (team). Decision 0003 holds the full rules.
 
-- A team's pages are for that team unless someone opens them wider.
-- People outside the team see only its public and company pages, and pages shared
-  with them by name.
+- A new page is private to its author. A published page is for its team, unless
+  someone allowed to do so opens it wider. Only a team owner can make it public.
+- Members of the company outside the team see only its public and company pages,
+  and pages shared with them by name. Guests see only public pages and pages
+  shared with them by name.
 - Private pages are for their author and the people the author shares them with.
-  Team owners and admins cannot read them.
+  Being a team owner or an admin does not give access to them.
+- An author's rights apply only while they are an active editor or owner of the
+  page's team. After that, an owner or admin can transfer a private page to
+  another editor or owner. The transfer is recorded and announced.
 - APIs live only on their team's site and follow the same rules as its pages. The
   API section appears when the reader can open at least one. Only that team's
   owners and editors can add an API.

@@ -2,10 +2,10 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { draw } from '../src/web/drawer';
+import { Again, draw } from '../src/web/drawer';
 import { Markdown } from '../src/web/markdown';
 
-vi.mock('../src/web/drawer', () => ({ draw: vi.fn(async () => '<svg viewBox="0 0 9 9"></svg>') }));
+vi.mock('../src/web/drawer', () => ({ Again: class extends Error {}, draw: vi.fn(async () => '<svg viewBox="0 0 9 9"></svg>') }));
 
 /** These run in a page, because the faults they cover appear only once a chart measures its space. */
 const watched = new Set<Element>();
@@ -61,7 +61,64 @@ describe('a chart on a page', () => {
   });
 });
 
+describe('the box beside a slice', () => {
+  /** Each case puts the middle of the chosen slice near a different edge. */
+  it.each([['top', [2, 49, 49], 0], ['right', [50, 50], 0], ['bottom', [49, 2, 49], 1], ['left', [50, 50], 1]] as const)('stays inside the chart at the %s', (_, values, index) => {
+    show(`:::chart pie T\n| A | B |\n|---|---|\n${values.map((v, i) => `| s${i} | ${v} |`).join('\n')}\n:::`);
+    const plot = page.querySelector<HTMLElement>('.c-plot [tabindex]')!, size = Number(plot.querySelector('svg')!.getAttribute('height'));
+    act(() => plot.focus());
+    for (let i = 0; i <= index; i++) act(() => { plot.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); });
+    const tip = page.querySelector<HTMLElement>('.c-tip')!, half = parseFloat(tip.style.maxWidth) / 2, left = parseFloat(tip.style.left), top = parseFloat(tip.style.top);
+    expect(tip.hidden).toBe(false);
+    expect(tip.textContent).toContain(`s${index}`);
+    expect(left - half).toBeGreaterThanOrEqual(0);
+    expect(left + half).toBeLessThanOrEqual(size);
+    expect(top).toBeGreaterThanOrEqual(0);
+    expect(top).toBeLessThan(size);
+  });
+});
+
 describe('a diagram on a page', () => {
+  const near = () => vi.stubGlobal('IntersectionObserver', class {
+    constructor(private tell: (entries: { isIntersecting: boolean }[]) => void) {}
+    observe() { this.tell([{ isIntersecting: true }]); }
+    disconnect() {}
+  });
+  const still = () => vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+
+  it('offers another try when the tool did not load, and none when the text is at fault', async () => {
+    vi.useFakeTimers();
+    still();
+    near();
+    vi.mocked(draw).mockRejectedValueOnce(new Again('Too slow.'));
+    show('```mermaid T\nflowchart LR\nA-->B\n```');
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(page.textContent).toContain('not drawn yet. Too slow.');
+    act(() => page.querySelector<HTMLElement>('.chart-fault button')!.click());
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(page.querySelector('img')).not.toBeNull();
+    vi.mocked(draw).mockRejectedValueOnce(new Error('Wrong word.'));
+    show('```mermaid T\nflowchart LR\nA--B\n```');
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(page.textContent).toContain('needs a change. Wrong word.');
+    expect(page.querySelector('.chart-fault button')).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it('prints its text when it is not drawn, and closes it again', async () => {
+    still();
+    vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} });
+    show('```mermaid T\nflowchart LR\nA-->B\n```');
+    const text = page.querySelector('details')!;
+    act(() => { dispatchEvent(new Event('beforeprint')); });
+    expect(text.open).toBe(true);
+    act(() => { dispatchEvent(new Event('afterprint')); });
+    expect(text.open).toBe(false);
+    text.open = true;
+    act(() => { dispatchEvent(new Event('beforeprint')); dispatchEvent(new Event('afterprint')); });
+    expect(text.open).toBe(true);
+  });
+
   it('is drawn only when the reader is near, measured inside the scrolling area', async () => {
     vi.useFakeTimers();
     let come = () => {}, options: IntersectionObserverInit = {};
@@ -73,9 +130,11 @@ describe('a diagram on a page', () => {
     });
     page.style.overflowY = 'auto';
     show('```mermaid T\nflowchart LR\nA-->B\n```');
+    vi.mocked(draw).mockClear();
     await act(() => vi.advanceTimersByTimeAsync(1000));
     expect(draw).not.toHaveBeenCalled();
     expect(options.root).toBe(page);
+    expect(options.rootMargin).toBe('600px');
     act(() => come());
     await act(() => vi.advanceTimersByTimeAsync(1000));
     expect(draw).toHaveBeenCalledOnce();

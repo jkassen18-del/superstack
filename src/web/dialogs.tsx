@@ -22,23 +22,25 @@ export function Dialog({ title, onClose, children, className = '', bare }: { tit
   );
 }
 
-export const Level = ({ level, team }: { level: Visibility; team?: string }) => (
-  <span className="level" title={levels[level].about}><Icon name={level} size={14} />{level === 'team' && team ? team : levels[level].label}</span>
+export const Level = ({ level, team, author }: { level: Visibility; team?: string; author: string }) => (
+  <span className="level" title={level === 'private' && author !== me ? 'The author and people they share it with' : levels[level].about}><Icon name={level} size={14} />{level === 'team' && team ? team : levels[level].label}</span>
 );
 
-export function LevelPicker({ value, onChange, team, author }: { value: Visibility; onChange: (v: Visibility) => void; team: Team; author: string }) {
+/** `held` keeps a private page private while it has edits that nobody else has seen. */
+export function LevelPicker({ value, onChange, team, author, held }: { value: Visibility; onChange: (v: Visibility) => void; team: Team; author: string; held?: boolean }) {
   const name = useId();
   return (
     <fieldset className="levels">
       <legend>Who can read it</legend>
       {(Object.keys(levels) as Visibility[]).map((level) => {
-        const blocked = level === 'private' ? author !== me && value !== 'private' : !canPublish(level, team);
+        const waits = !!held && level !== 'private';
+        const blocked = waits || (level === 'private' ? author !== me && value !== 'private' : !canPublish(level, team));
         return (
           <label key={level} data-blocked={blocked}>
             <input type="radio" name={name} checked={value === level} disabled={blocked} onChange={() => onChange(level)} />
             <Icon name={level} />
             <span><strong>{level === 'team' ? team.name : levels[level].label}</strong>
-              <small>{blocked ? (level === 'public' ? 'Only a team owner can make it public' : 'Only the author can make it private') : levels[level].about}</small></span>
+              <small>{waits ? 'Publish or discard your changes first' : blocked ? (level === 'public' ? 'Only a team owner can make it public' : 'Only the author can make it private') : levels[level].about}</small></span>
           </label>
         );
       })}
@@ -46,8 +48,10 @@ export function LevelPicker({ value, onChange, team, author }: { value: Visibili
   );
 }
 
+export const SharesGo = () => <p className="hint" role="status">Making it private removes everyone it was shared with.</p>;
+
 /** Shares a page or an API. */
-export function ShareDialog({ page, team, onSave, onClose }: { page: Pick<Page, 'title' | 'author' | 'visibility' | 'shares'>; team: Team; onSave: (change: { visibility: Visibility; shares: string[] }) => void; onClose: () => void }) {
+export function ShareDialog({ page, team, unpublished, onSave, onClose }: { page: Pick<Page, 'title' | 'author' | 'visibility' | 'shares'>; team: Team; /** The page has edits that are not published. */ unpublished?: boolean; onSave: (change: { visibility: Visibility; shares: string[] }) => void; onClose: () => void }) {
   const { notify } = useApp();
   const [level, setLevel] = useState(page.visibility);
   const [people, setPeople] = useState(page.shares ?? []);
@@ -72,15 +76,16 @@ export function ShareDialog({ page, team, onSave, onClose }: { page: Pick<Page, 
         <li><Avatar name={page.author} /><span>{page.author}</span><small>Author</small></li>
         {people.map((n) => <li key={n}><Avatar name={n} /><span>{n}</span><button className="text-button" onClick={() => setPeople(people.filter((x) => x !== n))} aria-label={`Remove ${n}`}>Remove</button></li>)}
       </ul>
-      <LevelPicker value={level} team={team} author={page.author} onChange={pick} />
-      {level === 'private' && page.visibility !== 'private' && !!held.length && <p className="hint">Making it private removes everyone it was shared with.</p>}
+      <LevelPicker value={level} team={team} author={page.author} onChange={pick} held={unpublished && page.visibility === 'private'} />
+      {level === 'private' && page.visibility !== 'private' && !!held.length && <SharesGo />}
       <footer><button className="button" onClick={onClose}>Cancel</button><MainButton text="Save sharing" onClick={() => { onSave({ visibility: level, shares: people }); notify('Sharing updated'); onClose(); }} /></footer>
     </Dialog>
   );
 }
 
 export function HistoryDialog({ page, editable, onClose, preview }: { page: Page; editable: boolean; onClose: () => void; preview: (body: string) => ReactNode }) {
-  const { publish, notify } = useApp();
+  const { publish, notify, work } = useApp();
+  const waiting = !!work[page.id];
   const list = page.history ?? [{ by: page.author, when: page.updated, note: 'Current version' }];
   const [at, setAt] = useState(0);
   const body = at === 0 ? page.body : list[at].body;
@@ -90,7 +95,7 @@ export function HistoryDialog({ page, editable, onClose, preview }: { page: Page
         <ol>{list.map((v, i) => <li key={i}><button aria-pressed={i === at} onClick={() => setAt(i)}><strong>{i === 0 ? 'Current version' : v.when}</strong><span>{v.note}</span><small>{v.by}</small></button></li>)}</ol>
         <div className="version doc" tabIndex={0} role="region" aria-label="Selected version">{body ? preview(body) : <p className="hint">The text of this version is not part of the sample data.</p>}</div>
       </div>
-      {at > 0 && body && editable && <footer><MainButton text="Restore this version" onClick={() => { publish(page.id, body, page.title); notify('Version restored'); onClose(); }} /></footer>}
+      {at > 0 && body && editable && <footer>{waiting && <p className="hint" role="status">You have unpublished changes to this page. Restoring deletes them.</p>}<MainButton text={waiting ? 'Delete my changes and restore' : 'Restore this version'} onClick={() => { publish(page.id, body, page.title); notify('Version restored'); onClose(); }} /></footer>}
     </Dialog>
   );
 }

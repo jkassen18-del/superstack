@@ -5,8 +5,11 @@ export const MAX_DIAGRAM = 10_000;
 /** The kinds in the insert menu, by Mermaid's own names. It has others, and some of them take far longer to draw. */
 const KINDS = ['flowchart-v2', 'sequence', 'classDiagram', 'stateDiagram', 'er', 'gantt', 'timeline', 'mindmap', 'gitGraph', 'sankey', 'journey', 'quadrantChart', 'radar', 'treemap', 'kanban', 'architecture'];
 const kindOf = (source: string) => { try { return mermaid.detectType(source); } catch { return ''; } };
-/** Mermaid can hold a diagram of any kind inside another. */
+/** Mermaid can hold a diagram of any kind inside these two. Elsewhere `mermaid` is an ordinary name. */
+const HOLDERS = ['flowchart-v2', 'stateDiagram'];
 const INSIDE = /\bmermaid\s[^\n]*\{\s*$/m;
+/** Everything that may come before the kind: front matter, settings, comments and blank lines. */
+const HEAD = /^\s*(?:---\n[\s\S]*?\n---\s*\n)?(?:\s*%%(?:\{[\s\S]*?\}%%|[^{\n][^\n]*|(?=\n)))*/;
 
 /** The neutral greys of the dark interface. */
 const night = {
@@ -33,7 +36,9 @@ export async function drawing(source: string, dark: boolean): Promise<string> {
     ...(dark ? { theme: 'base', themeVariables: night } : { theme: 'neutral' }),
   });
   // Mermaid can name a kind only after it is set up.
-  if (!KINDS.includes(kindOf(source))) throw new Error('Start with a kind of diagram, such as flowchart, sequenceDiagram or gantt. The insert menu lists them all.');
-  if (INSIDE.test(source)) throw new Error('Put each diagram in its own block. One diagram cannot hold another here.');
+  const kind = kindOf(source);
+  if (!KINDS.includes(kind)) throw new Error('Start with a kind of diagram, such as flowchart, sequenceDiagram or gantt. The insert menu lists them all.');
+  if (source.replace(HEAD, '').includes('%%{')) throw new Error('Put settings, between %%{ and }%%, before the kind of diagram.');
+  if (HOLDERS.includes(kind) && INSIDE.test(source)) throw new Error('Put each diagram in its own block. One diagram cannot hold another here.');
   return (await mermaid.render(`diagram-${++count}`, source)).svg;
 }
