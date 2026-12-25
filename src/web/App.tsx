@@ -49,7 +49,14 @@ function Shell() {
     return () => window.removeEventListener('keydown', key);
   }, [setFind, menu]);
   const first = useRef(route);
-  useEffect(() => { setMenu(false); if (first.current !== route) focusSoon(HEADING); }, [route]);
+  /** A link in the phone menu was chosen. Focus waits until the menu has closed, because the page cannot take it before. */
+  const landing = useRef(false), covered = useRef(menu);
+  covered.current = menu;
+  useEffect(() => {
+    if (first.current === route) return;
+    if (covered.current) { landing.current = true; setMenu(false); } else focusSoon(HEADING);
+  }, [route]);
+  useEffect(() => { if (!menu && landing.current) { landing.current = false; focusSoon(HEADING, true); } }, [menu]);
   useEffect(() => {
     const wide = matchMedia('(min-width: 821px)'), close = () => setMenu(false);
     wide.addEventListener('change', close);

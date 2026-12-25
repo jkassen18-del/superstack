@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { draw } from './drawer';
+import { Again, draw } from './drawer';
 
 const isDark = () => {
   const set = document.documentElement.dataset.theme;
@@ -24,7 +24,8 @@ function useDark() {
  */
 export function Diagram({ source, title }: { source: string; title: string }) {
   const dark = useDark();
-  const [state, setState] = useState<{ src?: string; width?: number; fault?: string }>({});
+  const [state, setState] = useState<{ src?: string; width?: number; fault?: string; again?: boolean }>({});
+  const [tries, setTries] = useState(0);
   /** Drawing starts when the reader is near, so a page with many diagrams does not draw them all at once. */
   const [near, setNear] = useState(false);
   const box = useRef<HTMLElement>(null);
@@ -49,19 +50,33 @@ export function Diagram({ source, title }: { source: string; title: string }) {
         const sized = box ? svg.replace(/<svg([^>]*)>/, (_, rest: string) => `<svg${rest.replace(/ (?:width|height)="[^"]*"/g, '')} width="${box[1]}" height="${box[2]}">`) : svg;
         if (!leave.signal.aborted) setState({ src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(sized)}`, width });
       } catch (e) {
-        if (!leave.signal.aborted) setState({ fault: (e as Error).message });
+        if (!leave.signal.aborted) setState({ fault: (e as Error).message, again: e instanceof Again });
       }
     }, 250);
     return () => { leave.abort(); clearTimeout(wait); };
-  }, [source, dark, near]);
+  }, [source, dark, near, tries]);
+  // Paper cannot scroll or open anything, so a diagram that is not drawn yet prints as its text.
+  const text = useRef<HTMLDetailsElement>(null);
+  const drawn = !!state.src;
+  useEffect(() => {
+    if (drawn) return;
+    let opened = false;
+    const before = () => { if (text.current && !text.current.open) opened = text.current.open = true; };
+    const after = () => { if (opened && text.current) text.current.open = false; opened = false; };
+    window.addEventListener('beforeprint', before);
+    window.addEventListener('afterprint', after);
+    return () => { after(); window.removeEventListener('beforeprint', before); window.removeEventListener('afterprint', after); };
+  }, [drawn]);
   const name = title || 'Diagram';
   return (
     <figure className="diagram" ref={box}>
       {title && <figcaption>{title}</figcaption>}
       {state.fault
-        ? <div className="chart-fault"><p><strong>This diagram needs a change.</strong> {state.fault}</p></div>
+        ? <div className="chart-fault">{state.again
+          ? <><p><strong>This diagram is not drawn yet.</strong> {state.fault}</p><button className="button" onClick={() => { setState({}); setTries(tries + 1); }}>Try again</button></>
+          : <p><strong>This diagram needs a change.</strong> {state.fault}</p>}</div>
         : <div className="d-plot" tabIndex={0} role="region" aria-label={`${name}, scrolls sideways if it is wide`}>{state.src ? <img src={state.src} width={state.width} style={{ maxWidth: `max(100%, ${(state.width ?? 0) * 0.8}px)` }} alt={`${name}. The text below describes it.`} /> : <p className="hint">Drawing the diagram</p>}</div>}
-      <details><summary>Show the text</summary><div><pre tabIndex={0}><code>{source}</code></pre></div></details>
+      <details ref={text}><summary>Show the text</summary><div><pre tabIndex={0}><code>{source}</code></pre></div></details>
     </figure>
   );
 }

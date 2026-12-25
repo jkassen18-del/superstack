@@ -62,6 +62,8 @@ function useStore() {
     keep(id);
     setPages((all) => all.map((page) => page.id !== id ? page : {
       ...page, body, title, updated: 'Just now', draftFrom: undefined, visibility: visibility ?? page.visibility,
+      // Making a page private removes everyone it was shared with (decision 0003).
+      shares: visibility === 'private' && page.visibility !== 'private' ? undefined : page.shares,
       history: [
         { by: me, when: 'Just now', note: page.draftFrom ? 'Published the draft' : 'Edited the page' },
         ...(page.history ?? [{ by: page.author, when: page.updated, note: 'Earlier version' }]).map((v, i) => (i === 0 && !v.body ? { ...v, body: page.body } : v)),

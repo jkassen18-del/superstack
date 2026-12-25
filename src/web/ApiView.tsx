@@ -29,7 +29,7 @@ function ApiList({ apis }: { apis: TeamApi[] }) {
       {apis.map((api) => (
         <li key={api.id}><a href={at(`/reference/${api.id}`)}>
           <i style={{ background: team(api.team).color }} /><strong>{api.title}</strong>
-          <Level level={api.visibility} team={team(api.team).name} /><small>{plural(api.operations.length)}</small>
+          <Level level={api.visibility} team={team(api.team).name} author={api.author} /><small>{plural(api.operations.length)}</small>
         </a></li>
       ))}
     </ul>
@@ -76,7 +76,7 @@ function Overview({ api }: { api: TeamApi }) {
     <div className="api-doc overview">
       <h1>{api.title}</h1>
       <div className="api-meta">
-        <Level level={api.visibility} team={team.name} />{api.version && <small>Version: {api.version}</small>}
+        <Level level={api.visibility} team={team.name} author={api.author} />{api.version && <small>Version: {api.version}</small>}
         {editable && <><button className="button" onClick={() => setSharing(true)}><Icon name="share" />Share</button><button className="text-button" onClick={() => app.removeApi(api)}>Remove</button></>}
       </div>
       <p className="intro">{api.about}</p>

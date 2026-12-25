@@ -13,6 +13,11 @@ export interface Api { id: string; title: string; version: string; about: string
 const METHODS = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options'];
 export const MAX_SPEC = 1_000_000;
 
+/** Work allowed for one schema, and for all schemas of a file, so a hostile file cannot freeze the tab. */
+const EACH = 400, WHOLE = 100_000;
+/** Characters of a given example that count as one step of work. */
+const STEP = 1000;
+
 const text = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 export const slugId = (v: string) => v.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -38,41 +43,82 @@ export function parseSpec(source: string | Obj, id: string): Api {
     }
     return isObj(at) ? at : {};
   };
-  const typeOf = (raw: any, depth = 0): string => {
+  const types = new Map<Obj, string>();
+  const typeOf = (raw: any): string => {
     const s = deref(raw);
-    if (Array.isArray(s.enum)) return s.enum.slice(0, 12).map(String).join(' or ');
+    if (!types.has(s)) types.set(s, describe(s, 0));
+    return types.get(s)!;
+  };
+  const describe = (raw: any, depth: number): string => {
+    const s = deref(raw);
+    if (Array.isArray(s.enum)) return s.enum.slice(0, 12).map((v) => String(v).slice(0, 80)).join(' or ');
     const type = Array.isArray(s.type) ? s.type.join(' or ') : text(s.type);
-    if (type === 'array') return depth > 3 ? 'list' : `list of ${typeOf(s.items, depth + 1)}`;
+    if (type === 'array') return depth > 3 ? 'list' : `list of ${describe(s.items, depth + 1)}`;
     return [type || (s.properties ? 'object' : 'any'), text(s.format)].filter(Boolean).join(', ');
   };
+  let left = 0, spare = WHOLE;
+  const spend = (cost = 1) => { left -= cost; spare -= cost; return left >= 0 && spare >= 0; };
+  /** Does the work for each schema once, however many operations use it. */
+  const once = <T>(work: (s: Obj) => T) => {
+    const done = new Map<Obj, T>();
+    return (raw: any): T => {
+      const s = deref(raw);
+      if (!done.has(s)) { left = EACH; done.set(s, work(s)); }
+      return done.get(s)!;
+    };
+  };
+  const written = new Map<unknown, string>();
+  const write = (v: unknown) => {
+    if (typeof v !== 'object' || v === null) return typeof v === 'string' ? v : JSON.stringify(v, null, 2);
+    if (!written.has(v)) written.set(v, JSON.stringify(v, null, 2));
+    return written.get(v)!;
+  };
+  /** Large examples inside other schemas count as more work, because each use repeats them. */
+  const given = (v: unknown, inside: Obj[]) => (!inside.length || spend(Math.floor((write(v) ?? '').length / STEP)) ? v : null);
   /** Builds an example. Stops at schemas that contain themselves and after a fixed amount of work. */
-  let left = 0;
-  const sample = (raw: any) => { left = 400; return build(raw, []); };
+  const sample = once((s) => build(s, []));
   const build = (raw: any, inside: Obj[]): unknown => {
     const s = deref(raw);
-    if (inside.length > 6 || inside.includes(s) || --left < 0) return null;
+    if (inside.length > 6 || inside.includes(s) || !spend()) return null;
     const within = [...inside, s];
-    if (s.example !== undefined) return s.example;
-    if (Array.isArray(s.examples) && s.examples.length) return s.examples[0];
-    if (s.default !== undefined) return s.default;
-    if (Array.isArray(s.enum)) return s.enum[0];
-    if (Array.isArray(s.allOf)) return Object.assign({}, ...s.allOf.map((x: any) => build(x, within)));
+    if (s.example !== undefined) return given(s.example, inside);
+    if (Array.isArray(s.examples) && s.examples.length) return given(s.examples[0], inside);
+    if (s.default !== undefined) return given(s.default, inside);
+    if (Array.isArray(s.enum)) return given(s.enum[0], inside);
+    if (Array.isArray(s.allOf)) {
+      const all = {};
+      for (const x of s.allOf) { if (left <= 0 || spare <= 0) break; Object.assign(all, build(x, within)); }
+      return all;
+    }
     const either = s.oneOf ?? s.anyOf;
     if (Array.isArray(either) && either.length) return build(either[0], within);
     const type = Array.isArray(s.type) ? s.type[0] : s.type;
     if (type === 'array') return [build(s.items, within)];
-    if (type === 'object' || s.properties) return Object.fromEntries(Object.entries(isObj(s.properties) ? s.properties : {}).map(([k, v]) => [k, build(v, within)]));
+    if (type === 'object' || s.properties) {
+      const parts: [string, unknown][] = [];
+      for (const k in isObj(s.properties) ? s.properties : {}) { if (left <= 0 || spare <= 0) break; parts.push([k, build(s.properties[k], within)]); }
+      return Object.fromEntries(parts);
+    }
     return type === 'integer' || type === 'number' ? 1 : type === 'boolean' ? true : type === 'null' ? null : 'text';
   };
-  const fields = (raw: any): Field[] => { left = 400; return list(raw, '', 0); };
-  const list = (raw: any, prefix: string, depth: number): Field[] => {
+  const fields = once((s) => { const out: Field[] = []; list(s, '', 0, out); return out; });
+  const musts = new Map<Obj, Set<unknown>>();
+  const list = (raw: any, prefix: string, depth: number, out: Field[]): void => {
     const s = deref(raw);
-    if (s.type === 'array') return depth > 3 ? [] : list(s.items, `${prefix}[].`.replace('.[]', '[]'), depth + 1);
-    const parts = Array.isArray(s.allOf) ? s.allOf.map(deref) : [s];
-    return parts.flatMap((part: Obj) => Object.entries(isObj(part.properties) ? part.properties : {}).flatMap(([name, v]) => --left < 0 ? [] : [
-      { name: prefix + name, type: typeOf(v), required: Array.isArray(part.required) && part.required.includes(name), about: text(deref(v).description) },
-      ...(depth < 3 ? list(v, `${prefix}${name}.`, depth + 1) : []),
-    ]));
+    if (s.type === 'array') { if (depth <= 3) list(s.items, `${prefix}[].`.replace('.[]', '[]'), depth + 1, out); return; }
+    for (const each of Array.isArray(s.allOf) ? s.allOf : [s]) {
+      if (left <= 0 || spare <= 0) return;
+      const part = deref(each);
+      if (!musts.has(part)) musts.set(part, new Set(Array.isArray(part.required) ? part.required : []));
+      const required = musts.get(part)!;
+      if (s.allOf) spend();
+      for (const name in isObj(part.properties) ? part.properties : {}) {
+        if (!spend()) return;
+        const v = part.properties[name];
+        out.push({ name: prefix + name, type: typeOf(v), required: required.has(name), about: text(deref(v).description) });
+        if (depth < 3) list(v, `${prefix}${name}.`, depth + 1, out);
+      }
+    }
   };
   const content = (raw: any) => {
     const media = isObj(raw?.content) ? raw.content : {};
@@ -110,7 +156,7 @@ export function parseSpec(source: string | Obj, id: string): Api {
         summary: text(op.summary) || `${method.toUpperCase()} ${path}`, about: text(op.description),
         secured: Array.isArray(security) && security.length > 0 && !security.some((s: unknown) => isObj(s) && !Object.keys(s).length),
         params: [...params.values()],
-        body: body && { type: body.type, required: request!.required === true, fields: body.fields, example: typeof body.example === 'string' ? body.example : JSON.stringify(body.example, null, 2) },
+        body: body && { type: body.type, required: request!.required === true, fields: body.fields, example: write(body.example) },
         replies: Object.entries(isObj(op.responses) ? op.responses : {}).map(([status, raw]) => {
           const r = deref(raw), c = content(r);
           return { status, about: text(r.description), example: c?.example, fields: c?.fields ?? [] };

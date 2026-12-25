@@ -1,6 +1,6 @@
 import { lazy, Suspense, useMemo, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react';
 import { at, go } from './address';
-import { Avatar, Dialog, HistoryDialog, Level, LevelPicker, ShareDialog, ThemeDialog } from './dialogs';
+import { Avatar, Dialog, HistoryDialog, Level, LevelPicker, ShareDialog, SharesGo, ThemeDialog } from './dialogs';
 import { Endpoint, ImportDialog, TeamApis } from './ApiView';
 import { Boundary } from './Boundary';
 import { blocks, matching, type Block } from './blocks';
@@ -11,7 +11,7 @@ import { GraphView } from './GraphView';
 import { Icon, type IconName } from './icons';
 import { headings, Markdown, type LinkRenderer } from './markdown';
 import type { Page, Team, Visibility } from './sample';
-import { canEdit, canPublish, useApp, writes } from './state';
+import { canEdit, canPublish, focusSoon, HEADING, useApp, writes } from './state';
 import { MainButton } from './MainButton';
 import { SITE } from './website';
 
@@ -26,7 +26,7 @@ function PageList({ pages, showTeam }: { pages: Page[]; showTeam?: boolean }) {
       {pages.map((page) => (
         <li key={page.id}><a href={at(`/p/${page.id}`)}>
           <i style={{ background: team(page.team).color }} /><strong>{page.title}</strong>
-          {showTeam && <span>{team(page.team).name}</span>}<Level level={page.visibility} /><time>{page.updated}</time>
+          {showTeam && <span>{team(page.team).name}</span>}<Level level={page.visibility} author={page.author} /><time>{page.updated}</time>
         </a></li>
       ))}
     </ul>
@@ -196,9 +196,9 @@ export function PageView({ page }: { page: Page }) {
             <button className="button" onClick={() => { app.discard(page); go('/drafts'); }}>Discard</button>
             <MainButton text="Publish" disabled={!page.body.trim()} onClick={() => setOpen('publish')} /></div>
         )}
-        {app.work[page.id] && editable && <div className="draft-bar"><Icon name="edit" /><p><strong>You have unpublished changes.</strong> Nobody else can see them.</p><button className="button" onClick={() => app.keep(page.id)}>Discard changes</button><MainButton text="Continue" href={at(`/e/${page.id}`)} /></div>}
+        {app.work[page.id] && editable && <div className="draft-bar"><Icon name="edit" /><p><strong>You have unpublished changes.</strong> Nobody else can see them.</p><button className="button" onClick={() => { app.keep(page.id); app.notify('Changes discarded'); focusSoon(HEADING, true); }}>Discard changes</button><MainButton text="Continue" href={at(`/e/${page.id}`)} /></div>}
         <h1>{page.title}</h1>
-        <div className="byline"><Avatar name={page.author} /><span>{page.author}</span><time>{page.updated}</time><Level level={page.visibility} team={team.name} /></div>
+        <div className="byline"><Avatar name={page.author} /><span>{page.author}</span><time>{page.updated}</time><Level level={page.visibility} team={team.name} author={page.author} /></div>
         <Labels page={page} editable={editable} />
         <div className="doc" id="page-text">{page.body ? doc(page.body) : <p className="hint">This page is empty. {editable && <a href={at(`/e/${page.id}`)}>Start writing</a>}</p>}</div>
         {!page.draftFrom && <Comments page={page} />}
@@ -211,7 +211,7 @@ export function PageView({ page }: { page: Page }) {
         {local.length > 1 && <section><h2>Nearby pages</h2><div className="local"><GraphView pages={local} teams={app.teams} focus={page.id} label="Pages linked to this one" /></div></section>}
         <section><h2>Linked from</h2>{back.length ? <ul>{back.map((b) => <li key={b.id}><a href={at(`/p/${b.id}`)}><i style={{ background: app.team(b.team).color }} />{b.title}</a></li>)}</ul> : <p>No pages link here yet.</p>}</section>
       </aside>
-      {open === 'share' && <ShareDialog page={page} team={team} onSave={(change) => app.changePage(page.id, change)} onClose={close} />}
+      {open === 'share' && <ShareDialog page={page} team={team} unpublished={!!app.work[page.id]} onSave={(change) => app.changePage(page.id, change)} onClose={close} />}
       {open === 'history' && <HistoryDialog page={page} editable={editable && canPublish(page.visibility, team)} onClose={close} preview={doc} />}
       {open === 'publish' && <PublishDialog page={page} team={team} body={page.body} title={page.title} onClose={close} />}
       {open === 'export' && (
@@ -229,6 +229,7 @@ function PublishDialog({ page, team, body, title, onClose }: { page: Page; team:
   return (
     <Dialog title={`Publish “${title}”`} onClose={onClose}>
       <LevelPicker value={level} onChange={setLevel} team={team} author={page.author} />
+      {level === 'private' && page.visibility !== 'private' && !!page.shares?.length && <SharesGo />}
       <footer><button className="button" onClick={onClose}>Cancel</button><MainButton text="Publish" onClick={() => { publish(page.id, body, title, level); notify('Published'); onClose(); go(`/p/${page.id}`); }} /></footer>
     </Dialog>
   );
@@ -310,7 +311,7 @@ export function EditView({ page }: { page: Page }) {
     <div className="editor" data-show={show} data-mode={mode}>
       <header>
         <a className="button" href={at(page.body || !page.draftFrom ? `/p/${page.id}` : `/d/${team.id}`)}>Close</a>
-        {changed && !page.draftFrom && <button className="button" onClick={() => { update(page.title, page.body); setRound(round + 1); app.notify('Changes discarded'); }}>Discard changes</button>}
+        {changed && !page.draftFrom && <button className="button" onClick={() => { update(page.title, page.body); setRound(round + 1); app.notify('Changes discarded'); focusSoon('#title', true); }}>Discard changes</button>}
         <span className="hint">{page.draftFrom ? 'Kept in your drafts' : changed ? 'Kept for you, not published' : 'No changes yet'}</span>
         <div className="modes" role="group" aria-label="Way of writing"><button aria-pressed={mode === 'visual'} onClick={() => choose('visual')}>Visual</button><button aria-pressed={mode === 'markdown'} onClick={() => choose('markdown')}>Markdown</button></div>
         {mode === 'markdown' && <div className="toggle" role="group" aria-label="Editor view"><button aria-pressed={show === 'write'} onClick={() => setShow('write')}>Write</button><button aria-pressed={show === 'read'} onClick={() => setShow('read')}>Read</button></div>}
