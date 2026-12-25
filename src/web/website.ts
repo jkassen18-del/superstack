@@ -121,14 +121,14 @@ flowchart LR
 
   p('visuals', 'Charts and diagrams from text', `Charts come from an ordinary table, so anyone who can change a number can change the chart.
 
-\`\`\`chart bar Pages written each month
+:::chart bar Pages written each month
 | Month | Guides | Decisions |
 |---|---|---|
 | Sep | 12 | 4 |
 | Oct | 18 | 7 |
 | Nov | 25 | 9 |
 | Dec | 31 | 14 |
-\`\`\`
+:::
 
 There are bar, stacked bar, line, area, pie, doughnut and scatter charts. Readers can open the numbers as a table.
 
@@ -180,7 +180,7 @@ The sample organisation has two to try. Open **Engineering** in the menu, then *
 ## Try it here
 
 1. Open **Home** under **Sample organisation** in the menu
-2. Choose a team, open a page and choose **Edit**
+2. Choose **Engineering** or **Design**, open a page and choose **Edit**
 3. Publish your change and look at **History**
 
 You are trying it as Noor Ellis, an invented person. Changes stay in this tab and disappear when you reload.
