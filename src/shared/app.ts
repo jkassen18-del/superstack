@@ -172,12 +172,12 @@ export function createApp({ db, origin, secret, setup, caller }: Services = {}) 
 
   app.get('/invitations', async (c) => c.json({ invitations: await people.invitations((await signedIn(c)).person.id) }));
   app.post('/invitations', async (c) => {
-    const { person } = await signedIn(c, true), { email, kind, admin } = await body(c);
-    return c.json(await people.invite(person.id, email, kind as 'member' | 'guest', admin === true), 201);
+    const now = await signedIn(c, true), { email, kind, admin } = await body(c);
+    return c.json(await people.invite(now.person.id, now.id, email, kind as 'member' | 'guest', admin === true), 201);
   });
   app.delete('/invitations/:id', async (c) => { await people.withdraw((await signedIn(c)).person.id, c.req.param('id')); return c.json({ ok: true }); });
   app.get('/accounts', async (c) => c.json({ accounts: await store.accounts((await signedIn(c)).person.id) }));
-  app.post('/accounts/:id/reset', async (c) => c.json(await people.reset((await signedIn(c, true)).person.id, c.req.param('id')), 201));
+  app.post('/accounts/:id/reset', async (c) => { const now = await signedIn(c, true); return c.json(await people.reset(now.person.id, now.id, c.req.param('id')), 201); });
   app.patch('/accounts/:id', async (c) => {
     const { person } = await signedIn(c, true), { disabled, admin } = await body(c), id = c.req.param('id');
     if ((typeof disabled === 'boolean') === (typeof admin === 'boolean')) throw new Refusal(422, 'Change one thing at a time.');
