@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/shared/app';
+import { during } from '../src/shared/members';
 import { device } from './support/authenticator';
 import { sqlite } from './support/sqlite';
 
@@ -389,6 +390,43 @@ describe('a request that runs while the passkeys are replaced', () => {
       expect([kind, late.status, late.body.code]).toEqual([kind, 401, 'sign-in']);
       expect((await admin.send('GET', '/invitations')).body.invitations).toEqual([]);
     }
+  });
+
+  it('changes no role when its body arrives after the reset', async () => {
+    const { admin, ben, reset } = await start(), cara = await joined(admin, 'cara@example.com');
+    await admin.send('PATCH', `/accounts/${ben.id}`, { admin: true });
+    let send = (_: string) => {}, asked = () => {};
+    const waiting = new Promise<void>((done) => { asked = done; });
+    const body = new ReadableStream({ start: (to) => { send = (text) => { to.enqueue(new TextEncoder().encode(text)); to.close(); }; }, pull: () => asked() }, { highWaterMark: 0 });
+    const held = app.request(new Request(`${ORIGIN}/api/accounts/${cara.id}`, { method: 'PATCH', body, duplex: 'half', headers: { origin: ORIGIN, 'content-type': 'application/json', cookie: [...ben.b.jar].map(([k, v]) => `${k}=${v}`).join('; ') } } as RequestInit));
+    await waiting;
+    await reset();
+    send('{"admin":true}');
+    expect((await held).status).toBe(401);
+    expect(await db.query('SELECT admin FROM accounts WHERE id = ?', [cara.id])).toEqual([{ admin: 0 }]);
+  });
+
+  it('undoes every statement when the session expired, belongs to someone else or its account is disabled', async () => {
+    const { b } = await firstAdmin(), { id } = await b.me(), [{ id: session }] = await db.query<{ id: string }>('SELECT id FROM sessions');
+    const rename = (account = id) => during(db, account, session).batch([{ sql: "UPDATE accounts SET name = name || '!'" }]), name = async () => (await db.query<{ name: string }>('SELECT name FROM accounts'))[0].name;
+    expect(await rename()).toEqual([1]);
+    await expect(rename('someone-else')).rejects.toMatchObject({ status: 401 });
+    await db.batch([{ sql: 'UPDATE accounts SET disabled = 1' }]);
+    await expect(rename()).rejects.toMatchObject({ status: 401 });
+    await db.batch([{ sql: 'UPDATE accounts SET disabled = 0' }]);
+    // Another fault is not blamed on the session.
+    await expect(during(db, id, session).batch([{ sql: 'UPDATE accounts SET name = NULL' }])).rejects.toThrow(/NOT NULL/);
+    expect(await rename()).toEqual([1]);
+    later(7 * 24 * 60 + 1);
+    await expect(rename()).rejects.toMatchObject({ status: 401 });
+    expect(await name()).toBe('Ana Lima!!');
+  });
+
+  it('gives the true reason when the role ends before an invitation is saved', async () => {
+    const { admin, ben } = await start();
+    await admin.send('PATCH', `/accounts/${ben.id}`, { admin: true });
+    before('INSERT INTO invitations', () => admin.send('PATCH', `/accounts/${ben.id}`, { admin: false }));
+    expect((await ben.b.send('POST', '/invitations', { email: 'free@example.com', kind: 'member' })).status).toBe(403);
   });
 
   it('starts no session with an old passkey', async () => {

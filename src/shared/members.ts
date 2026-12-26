@@ -31,7 +31,6 @@ function person(text: unknown) {
 /** The same words for every cause, so the answer does not say which part was wrong (T12, T15). */
 const ended = () => new Refusal(404, 'This link or code does not work with that email address, or it has ended.');
 
-const signedOut = () => new Refusal(401, 'Sign in first.', 'sign-in');
 const tooMany = () => new Refusal(429, 'Too many attempts. Wait a few minutes and try again.');
 
 export interface Invitation { id: string; email: string; kind: 'member' | 'guest'; admin: number; reset: number; created: string; expires: string }
@@ -40,6 +39,31 @@ export interface Claim { id: string; name: string; email: string }
 /** A passkey as Better Auth describes it, by column. */
 export type Row = Record<string, string | number | null>;
 export interface Passkey { id: string; name: string | null; created: string | null; backed_up: number }
+
+/**
+ * The database for the writes of one session. A request can wait for its body long after its session was checked, and a reset
+ * may happen meanwhile. So every transaction starts by looking for the session: without it, the first statement breaks a
+ * NOT NULL rule, which undoes the whole transaction.
+ */
+export function during(db: Db, account: string, session: string): Db {
+  const ended = () => ({
+    sql: 'NOT EXISTS (SELECT 1 FROM sessions s JOIN accounts x ON x.id = s.account WHERE s.id = ? AND s.account = ? AND s.expires > ? AND x.disabled = 0)',
+    params: [session, account, new Date().toISOString()],
+  });
+  return {
+    query: (sql, params) => db.query(sql, params),
+    async batch(statements) {
+      const { sql, params } = ended();
+      try {
+        return (await db.batch([{ sql: `INSERT INTO notices (account, entry) SELECT NULL, NULL WHERE ${sql}`, params }, ...statements])).slice(1);
+      } catch (e) {
+        const now = ended();
+        if ((await db.query(`SELECT 1 WHERE ${now.sql}`, now.params)).length) throw new Refusal(401, 'Sign in first.', 'sign-in');
+        throw e;
+      }
+    },
+  };
+}
 
 export function members(db: Db, clock = () => Date.now(), newId = () => crypto.randomUUID().replaceAll('-', '')) {
   const time = (later = 0) => new Date(clock() + later).toISOString();
@@ -63,18 +87,6 @@ export function members(db: Db, clock = () => Date.now(), newId = () => crypto.r
   const none: Statement = { sql: 'NOT EXISTS (SELECT 1 FROM accounts)' };
   const everyAdmin = (but: string): Required<Statement> => ({ sql: 'SELECT a.id FROM accounts a WHERE a.admin = 1 AND a.id <> ?', params: [but] });
 
-  /**
-   * The session that asked is still there. A reset may finish after the request was checked, and it ends every session, so a
-   * write that looks for the session cannot leave a way in behind.
-   */
-  const open = (account: ViewerId, session: string): Required<Statement> => ({
-    sql: 'EXISTS (SELECT 1 FROM sessions s JOIN accounts x ON x.id = s.account WHERE s.id = ? AND s.account = ? AND x.disabled = 0)', params: [session, account],
-  });
-  const stillOpen = async (account: ViewerId, session: string) => {
-    const { sql, params } = open(account, session);
-    return (await db.query(`SELECT 1 WHERE ${sql}`, params)).length > 0;
-  };
-
   const PASSKEY = ['id', 'name', 'public_key', 'credential', 'counter', 'device_type', 'backed_up', 'transports', 'aaguid', 'created'] as const;
   const save = (account: string, row: Row, when: Required<Statement>): Statement => ({
     sql: `INSERT INTO passkeys (account, ${PASSKEY.join(', ')}) SELECT ?, ${PASSKEY.map(() => '?').join(', ')} WHERE ${when.sql}`,
@@ -83,32 +95,32 @@ export function members(db: Db, clock = () => Date.now(), newId = () => crypto.r
 
   return {
     /** Lets one person make an account. The token is shown once, to the admin, who passes it on. */
-    async invite(viewer: ViewerId, session: string, address: unknown, kind: 'member' | 'guest', asAdmin = false): Promise<{ id: string; token: string; expires: string }> {
+    async invite(viewer: ViewerId, address: unknown, kind: 'member' | 'guest', asAdmin = false): Promise<{ id: string; token: string; expires: string }> {
       await admin(viewer);
       const to = email(address), token = secret(), id = newId(), expires = time(7 * DAY);
       if (kind !== 'member' && kind !== 'guest') throw new Refusal(422, 'Unknown value.');
       if (asAdmin && kind === 'guest') throw new Refusal(422, 'A guest cannot be an admin.');
       const hashed = await hash(token);
-      const done = await act(viewer!, { action: 'invitation.create', subject: id, detail: asAdmin ? 'admin' : kind, ...(asAdmin && { tell: everyAdmin(viewer!) }) }, all(isAdmin(viewer), open(viewer, session), free(to)), (mark) => [
+      const done = await act(viewer!, { action: 'invitation.create', subject: id, detail: asAdmin ? 'admin' : kind, ...(asAdmin && { tell: everyAdmin(viewer!) }) }, all(isAdmin(viewer), free(to)), (mark) => [
         // A new invitation replaces the old one for the same address.
         { sql: `DELETE FROM invitations WHERE email = ? AND account IS NULL AND used IS NULL AND ${mark.sql}`, params: [to, ...mark.params] },
         { sql: `INSERT INTO invitations (id, hash, email, kind, admin, actor, created, expires) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${mark.sql}`, params: [id, hashed, to, kind, asAdmin ? 1 : 0, viewer, time(), expires, ...mark.params] },
       ]);
-      if (!done && !(await stillOpen(viewer, session))) throw signedOut();
+      // The role may have ended meanwhile, which is another reason.
+      if (!done) await admin(viewer);
       if (!done) throw new Refusal(422, 'This address already has an account.');
       return { id, token, expires };
     },
 
     /** For someone who lost every passkey. Their passkeys and sessions end when the link is used. */
-    async reset(viewer: ViewerId, session: string, account: string): Promise<{ id: string; token: string; expires: string }> {
+    async reset(viewer: ViewerId, account: string): Promise<{ id: string; token: string; expires: string }> {
       await admin(viewer);
       const token = secret(), hashed = await hash(token), id = newId(), expires = time(DAY);
       const fits = { sql: 'EXISTS (SELECT 1 FROM accounts x WHERE x.id = ? AND x.disabled = 0 AND x.email IS NOT NULL)', params: [account] };
-      const done = await act(viewer!, { action: 'account.reset', subject: account, tell: { sql: 'SELECT a.id FROM accounts a WHERE a.id = ? OR (a.admin = 1 AND a.id <> ?)', params: [account, viewer] } }, all(isAdmin(viewer), open(viewer, session), fits), (mark) => [
+      const done = await act(viewer!, { action: 'account.reset', subject: account, tell: { sql: 'SELECT a.id FROM accounts a WHERE a.id = ? OR (a.admin = 1 AND a.id <> ?)', params: [account, viewer] } }, all(isAdmin(viewer), fits), (mark) => [
         { sql: `DELETE FROM invitations WHERE account = ? AND used IS NULL AND ${mark.sql}`, params: [account, ...mark.params] },
         { sql: `INSERT INTO invitations (id, hash, email, name, kind, account, actor, created, expires) SELECT ?, ?, x.email, x.name, x.kind, x.id, ?, ?, ? FROM accounts x WHERE x.id = ? AND ${mark.sql}`, params: [id, hashed, viewer, time(), expires, account, ...mark.params] },
       ]);
-      if (!done && !(await stillOpen(viewer, session))) throw signedOut();
       if (!done) throw new Refusal(404, 'Not found.');
       return { id, token, expires };
     },
@@ -213,10 +225,9 @@ export function members(db: Db, clock = () => Date.now(), newId = () => crypto.r
     },
 
     /** One more passkey for someone who is signed in. They get a notice, in case it was not them. */
-    async addPasskey(account: string, session: string, passkey: Row): Promise<void> {
+    async addPasskey(account: string, passkey: Row): Promise<void> {
       const room = { sql: '(SELECT COUNT(*) FROM passkeys p WHERE p.account = ?) < ?', params: [account, KEYS] };
-      if (await act(account, { action: 'passkey.add', subject: account, tell: { sql: 'SELECT ? AS id', params: [account] } }, all(open(account, session), room), (mark) => [save(account, passkey, mark)])) return;
-      if (!(await stillOpen(account, session))) throw signedOut();
+      if (await act(account, { action: 'passkey.add', subject: account, tell: { sql: 'SELECT ? AS id', params: [account] } }, room, (mark) => [save(account, passkey, mark)])) return;
       throw new Refusal(422, `An account can have ${KEYS} passkeys.`);
     },
 
@@ -248,13 +259,14 @@ export function members(db: Db, clock = () => Date.now(), newId = () => crypto.r
     },
 
     /** New recovery codes. The old ones stop working. They are shown once: only their hashes are kept. */
-    async renewCodes(viewer: ViewerId, session: string): Promise<string[]> {
+    async renewCodes(viewer: ViewerId): Promise<string[]> {
       const made = Array.from({ length: CODES }, code), hashes = await Promise.all(made.map((x) => hash(plainCode(x))));
-      const done = await act(viewer ?? '', { action: 'account.codes', subject: viewer ?? '' }, open(viewer, session), (mark) => [
+      const active = { sql: 'EXISTS (SELECT 1 FROM accounts x WHERE x.id = ? AND x.disabled = 0)', params: [viewer] };
+      const done = await act(viewer ?? '', { action: 'account.codes', subject: viewer ?? '' }, active, (mark) => [
         { sql: `DELETE FROM codes WHERE account = ? AND ${mark.sql}`, params: [viewer, ...mark.params] },
         ...hashes.map((h) => ({ sql: `INSERT INTO codes (hash, account) SELECT ?, ? WHERE ${mark.sql}`, params: [h, viewer, ...mark.params] })),
       ]);
-      if (!done) throw signedOut();
+      if (!done) throw new Refusal(404, 'Not found.');
       return made;
     },
     async codesLeft(viewer: ViewerId): Promise<number> {

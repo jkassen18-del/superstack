@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import { secureHeaders } from 'hono/secure-headers';
 import { CLAIM, cookie, FRESH, PATHS, SESSION, signIn, type Settings } from './auth';
 import { content } from './content';
-import { members, type Person } from './members';
+import { during, members, type Person } from './members';
 import { pagesApi } from './pages-api';
 import type { Db } from './ports';
 import { Refusal } from './refusal';
@@ -77,7 +77,9 @@ export function createApp({ db, origin, secret, setup, caller }: Services = {}) 
     if (!now) throw new Refusal(401, 'Sign in first.', 'sign-in');
     // A session left open on a shared computer must not be enough to add a way in (T14).
     if (fresh && !now.fresh) throw new Refusal(403, 'Confirm with your passkey first.', 'confirm');
-    return now;
+    // Writes go through these two, which stop when the session ends.
+    const mine = during(db!, now.person.id, now.id);
+    return { ...now, people: members(mine), store: content(mine) };
   }
   async function body(c: Context, most = MAX_JSON): Promise<Input> {
     if (!/^application\/json\b/i.test(c.req.header('content-type') ?? '')) throw new Refusal(422, 'Send JSON.');
@@ -166,28 +168,28 @@ export function createApp({ db, origin, secret, setup, caller }: Services = {}) 
     const { person } = await signedIn(c);
     return c.json({ passkeys: await people.passkeys(person.id), codes: await people.codesLeft(person.id) });
   });
-  app.delete('/account/passkeys/:id', async (c) => { const now = await signedIn(c, true); await people.removePasskey(now.person.id, c.req.param('id'), now.id); return c.json({ ok: true }); });
-  app.post('/account/codes', async (c) => { const now = await signedIn(c, true); return c.json({ codes: await people.renewCodes(now.person.id, now.id) }); });
-  app.post('/account/sessions/end-others', async (c) => { const now = await signedIn(c); return c.json({ ended: await people.endOtherSessions(now.person.id, now.id) }); });
+  app.delete('/account/passkeys/:id', async (c) => { const now = await signedIn(c, true); await now.people.removePasskey(now.person.id, c.req.param('id'), now.id); return c.json({ ok: true }); });
+  app.post('/account/codes', async (c) => { const now = await signedIn(c, true); return c.json({ codes: await now.people.renewCodes(now.person.id) }); });
+  app.post('/account/sessions/end-others', async (c) => { const now = await signedIn(c); return c.json({ ended: await now.people.endOtherSessions(now.person.id, now.id) }); });
 
   app.get('/invitations', async (c) => c.json({ invitations: await people.invitations((await signedIn(c)).person.id) }));
   app.post('/invitations', async (c) => {
     const now = await signedIn(c, true), { email, kind, admin } = await body(c);
-    return c.json(await people.invite(now.person.id, now.id, email, kind as 'member' | 'guest', admin === true), 201);
+    return c.json(await now.people.invite(now.person.id, email, kind as 'member' | 'guest', admin === true), 201);
   });
-  app.delete('/invitations/:id', async (c) => { await people.withdraw((await signedIn(c)).person.id, c.req.param('id')); return c.json({ ok: true }); });
+  app.delete('/invitations/:id', async (c) => { const now = await signedIn(c); await now.people.withdraw(now.person.id, c.req.param('id')); return c.json({ ok: true }); });
   app.get('/accounts', async (c) => c.json({ accounts: await store.accounts((await signedIn(c)).person.id) }));
-  app.post('/accounts/:id/reset', async (c) => { const now = await signedIn(c, true); return c.json(await people.reset(now.person.id, now.id, c.req.param('id')), 201); });
+  app.post('/accounts/:id/reset', async (c) => { const now = await signedIn(c, true); return c.json(await now.people.reset(now.person.id, c.req.param('id')), 201); });
   app.patch('/accounts/:id', async (c) => {
-    const { person } = await signedIn(c, true), { disabled, admin } = await body(c), id = c.req.param('id');
+    const now = await signedIn(c, true), { disabled, admin } = await body(c), id = c.req.param('id');
     if ((typeof disabled === 'boolean') === (typeof admin === 'boolean')) throw new Refusal(422, 'Change one thing at a time.');
-    if (typeof disabled === 'boolean') await store.setDisabled(person.id, id, disabled);
-    else await store.setAdmin(person.id, id, admin as boolean);
+    if (typeof disabled === 'boolean') await now.store.setDisabled(now.person.id, id, disabled);
+    else await now.store.setAdmin(now.person.id, id, admin as boolean);
     return c.json({ ok: true });
   });
   pagesApi(app, store, {
     viewer: async (c) => (await session(c))?.person.id ?? null,
-    member: async (c, fresh) => (await signedIn(c, fresh)).person.id,
+    member: async (c, fresh) => { const now = await signedIn(c, fresh); return { who: now.person.id, store: now.store }; },
     body,
   });
   return app;
