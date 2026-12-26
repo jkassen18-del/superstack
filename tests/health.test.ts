@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { app } from '../src/shared/app';
+import { createApp } from '../src/shared/app';
+
+const app = createApp();
 
 describe('api', () => {
   it('reports health with security headers', async () => {

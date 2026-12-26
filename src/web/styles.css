@@ -576,3 +576,17 @@ h1, h2, .site-cards h3, .page-list strong, .crumbs span { overflow-wrap: anywher
 
 /* A diagram that was never near the reader prints as its text (Diagram.tsx opens it). */
 @media print { .d-plot:has(> .hint) { display: none; } }
+
+/* Sign in */
+.sign-in { justify-items: start; text-align: left; max-width: 460px; margin: auto; gap: 16px; }
+.sign-in form { display: grid; gap: 14px; width: 100%; justify-items: start; }
+.sign-in label { display: grid; gap: 5px; width: 100%; color: var(--ink); font-weight: 500; }
+.sign-in input { width: 100%; min-height: 40px; padding: 0 11px; border: 1px solid var(--edge); border-radius: 7px; background: var(--bg); font-size: 16px; font-weight: 400; }
+.sign-in small { display: block; color: var(--soft); font-weight: 400; }
+.sign-in section { width: 100%; padding-top: 16px; border-top: 1px solid var(--line); }
+.sign-in section > h2 { font-size: 15px; }
+.sign-in ul { list-style: none; padding: 0; margin: 10px 0; }
+.sign-in li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; color: var(--ink); }
+.sign-in section > p { margin: 4px 0 10px; }
+.sign-in .codes { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.sign-in .errors:empty { display: none; }

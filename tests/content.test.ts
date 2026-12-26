@@ -2,7 +2,8 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { getPlatformProxy } from 'wrangler';
 import { d1, type D1 } from '../src/cloudflare/d1';
-import { content, MAX_BODY, MAX_TITLE, Refusal } from '../src/shared/content';
+import { content, MAX_BODY, MAX_TITLE } from '../src/shared/content';
+import { Refusal } from '../src/shared/refusal';
 import type { Db, Value } from '../src/shared/ports';
 import { migrations, sqlite } from './support/sqlite';
 

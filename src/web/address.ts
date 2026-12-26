@@ -1,6 +1,6 @@
 import { website } from './website';
 
-export type Route = { view: 'welcome' | 'home' | 'graph' | 'drafts' | 'missing' } | { view: 'site' | 'page' | 'edit' | 'team-apis' | 'reference' | 'operation'; id: string };
+export type Route = { view: 'welcome' | 'home' | 'graph' | 'drafts' | 'sign-in' | 'missing' } | { view: 'site' | 'page' | 'edit' | 'team-apis' | 'reference' | 'operation'; id: string };
 
 /** A copy that is one file has a single address, so it keeps the place after a `#`. */
 const ONE_FILE = import.meta.env?.VITE_ADDRESSES === 'hash';
@@ -12,7 +12,7 @@ export function parseRoute(path: string): Route {
   if (found) return { view: views[found[1] as keyof typeof views], id: found[2] };
   if (clean === '/') return { view: 'welcome' };
   if (short.has(clean.slice(1))) return { view: 'page', id: clean.slice(1) };
-  return { view: (['home', 'graph', 'drafts'] as const).find((view) => clean === `/${view}`) ?? 'missing' };
+  return { view: (['home', 'graph', 'drafts', 'sign-in'] as const).find((view) => clean === `/${view}`) ?? 'missing' };
 }
 
 /** The address to show for a place in the app. Pages of the website have short ones. */

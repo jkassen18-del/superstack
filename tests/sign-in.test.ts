@@ -1,0 +1,364 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createApp } from '../src/shared/app';
+import { device } from './support/authenticator';
+import { sqlite } from './support/sqlite';
+
+const ORIGIN = 'https://docs.example.com', SECRET = 'a-secret-only-for-these-tests-0123456789', SETUP = 'first-admin-secret-for-tests';
+const SESSION = '__Host-superstack.session_token', CLAIM = '__Host-superstack.claim';
+type Device = Awaited<ReturnType<typeof device>>;
+
+let db: ReturnType<typeof sqlite>, app: ReturnType<typeof createApp>;
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-10T09:00:00Z') });
+  db = sqlite();
+  app = createApp({ db, origin: ORIGIN, secret: SECRET, setup: SETUP, caller: (r) => r.headers.get('x-test-address') ?? '192.0.2.1' });
+});
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+const later = (minutes: number) => vi.setSystemTime(Date.now() + minutes * 60_000);
+
+/** A browser: it keeps cookies and sends its origin. */
+function browser(address = '192.0.2.1') {
+  const jar = new Map<string, string>(), cookies: string[] = [];
+  const self = {
+    jar, cookies,
+    async send(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
+      const res = await app.request(`${ORIGIN}/api${path}`, {
+        method, body: body === undefined ? undefined : JSON.stringify(body),
+        headers: { 'x-test-address': address, ...(method !== 'GET' && { origin: ORIGIN, 'content-type': 'application/json' }), ...(jar.size && { cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; ') }), ...headers },
+      });
+      for (const line of res.headers.getSetCookie()) {
+        cookies.push(line);
+        const [, name, value] = /^([^=]+)=([^;]*)/.exec(line)!;
+        if (/max-age=0/i.test(line)) jar.delete(name); else jar.set(name, value);
+      }
+      return { status: res.status, body: await res.json().catch(() => null) as any, headers: res.headers };
+    },
+    async register(key: Device, from?: string) {
+      const options = await self.send('GET', '/auth/passkey/generate-register-options');
+      if (options.status !== 200) return options;
+      return self.send('POST', '/auth/passkey/verify-registration', { response: key.register(options.body.challenge, from) });
+    },
+    async signIn(key: Device, from?: string) {
+      const options = await self.send('GET', '/auth/passkey/generate-authenticate-options');
+      return self.send('POST', '/auth/passkey/verify-authentication', { response: await key.sign(options.body.challenge, from) });
+    },
+    me: async () => (await self.send('GET', '/session')).body.person,
+  };
+  return self;
+}
+async function firstAdmin() {
+  const b = browser(), key = await device(ORIGIN);
+  expect((await b.send('POST', '/setup', { secret: SETUP, email: 'ana@example.com', name: 'Ana Lima' })).status).toBe(200);
+  expect((await b.register(key)).status).toBe(200);
+  return { b, key };
+}
+async function joined(admin: ReturnType<typeof browser>, email = 'ben@example.com', kind = 'member') {
+  const { body } = await admin.send('POST', '/invitations', { email, kind });
+  const b = browser('192.0.2.2'), key = await device(ORIGIN);
+  expect((await b.send('POST', '/join', { token: body.token, email, name: 'Ben Okoro' })).status).toBe(200);
+  expect((await b.register(key)).status).toBe(200);
+  return { b, key, token: body.token as string, id: (await b.me()).id as string };
+}
+const actions = async () => (await db.query<{ action: string }>('SELECT action FROM audit ORDER BY at, rowid')).map((x) => x.action);
+
+describe('the first admin', () => {
+  it('needs the secret, registers a passkey and is signed in', async () => {
+    const { b, key } = await firstAdmin();
+    expect(await b.me()).toMatchObject({ name: 'Ana Lima', email: 'ana@example.com', kind: 'member', admin: true });
+    expect(b.jar.has(CLAIM)).toBe(false);
+    const other = browser();
+    expect(await other.me()).toBeNull();
+    expect((await other.signIn(key)).body).toEqual({ ok: true });
+    expect((await other.me()).name).toBe('Ana Lima');
+    expect(await actions()).toEqual(['account.join']);
+  });
+
+  it('can be made once, and only with the right secret', async () => {
+    const wrong = await browser('192.0.2.9').send('POST', '/setup', { secret: 'x'.repeat(28), email: 'eve@example.com', name: 'Eve' });
+    expect(wrong.status).toBe(404);
+    // Two people start at the same time. The second finish loses.
+    const one = browser('192.0.2.3'), two = browser('192.0.2.4');
+    for (const [i, b] of [one, two].entries()) expect((await b.send('POST', '/setup', { secret: SETUP, email: `p${i}@example.com`, name: 'P' })).status).toBe(200);
+    expect((await one.register(await device(ORIGIN))).status).toBe(200);
+    expect((await two.register(await device(ORIGIN))).status).toBe(404);
+    expect(await two.me()).toBeNull();
+    expect(await db.query('SELECT 1 FROM accounts')).toHaveLength(1);
+    expect(await db.query('SELECT 1 FROM passkeys')).toHaveLength(1);
+    expect((await browser('192.0.2.5').send('POST', '/setup', { secret: SETUP, email: 'late@example.com', name: 'L' })).status).toBe(404);
+  });
+
+  it('is not offered without a long setup secret', async () => {
+    for (const setup of [undefined, '', 'short']) {
+      app = createApp({ db, origin: ORIGIN, secret: SECRET, setup });
+      expect((await browser().send('POST', '/setup', { secret: setup ?? '', email: 'eve@example.com', name: 'Eve' })).status).toBe(404);
+    }
+  });
+});
+
+describe('invitations', () => {
+  it('lets one person in, once, as what the admin chose', async () => {
+    const { b: admin } = await firstAdmin(), ben = await joined(admin, 'ben@example.com', 'guest');
+    expect(await ben.b.me()).toMatchObject({ name: 'Ben Okoro', kind: 'guest', admin: false });
+    expect((await browser('192.0.2.7').send('POST', '/join', { token: ben.token, email: 'ben@example.com', name: 'Ben' })).status).toBe(404);
+    expect((await admin.send('GET', '/invitations')).body.invitations).toEqual([]);
+  });
+
+  it('stores no secret in a readable form', async () => {
+    const { b: admin } = await firstAdmin(), { body } = await admin.send('POST', '/invitations', { email: 'ben@example.com', kind: 'member' });
+    const guest = browser('192.0.2.2');
+    await guest.send('POST', '/join', { token: body.token, email: 'ben@example.com', name: 'Ben' });
+    const { codes } = (await admin.send('POST', '/account/codes')).body;
+    const all = JSON.stringify(await Promise.all(['invitations', 'codes', 'attempts', 'audit', 'challenges'].map((t) => db.query(`SELECT * FROM ${t}`))));
+    for (const value of [body.token, guest.jar.get(CLAIM)!, ...codes, codes[0].replaceAll('-', ''), '192.0.2.']) expect(all.includes(value)).toBe(false);
+  });
+
+  it('answers the same for a wrong link, a wrong address, an old link and one that was withdrawn', async () => {
+    const { b: admin } = await firstAdmin();
+    const invite = async (email: string) => (await admin.send('POST', '/invitations', { email, kind: 'member' })).body;
+    const open = (token: string, email: string, address: string) => browser(address).send('POST', '/join', { token, email, name: 'X' });
+    const a = await invite('a@example.com'), w = await invite('w@example.com');
+    await admin.send('DELETE', `/invitations/${w.id}`);
+    const answers = [await open('0'.repeat(64), 'a@example.com', '192.0.2.20'), await open(a.token, 'b@example.com', '192.0.2.21'), await open(w.token, 'w@example.com', '192.0.2.22')];
+    later(7 * 24 * 60 + 1);
+    answers.push(await open(a.token, 'a@example.com', '192.0.2.23'));
+    for (const x of answers) expect([x.status, x.body]).toEqual([404, answers[0].body]);
+  });
+
+  it('ends after five wrong addresses', async () => {
+    const { b: admin } = await firstAdmin(), { body } = await admin.send('POST', '/invitations', { email: 'ben@example.com', kind: 'member' });
+    for (let i = 0; i < 5; i++) await browser(`192.0.2.${30 + i}`).send('POST', '/join', { token: body.token, email: `x${i}@example.com`, name: 'X' });
+    expect((await browser('192.0.2.40').send('POST', '/join', { token: body.token, email: 'ben@example.com', name: 'Ben' })).status).toBe(404);
+  });
+
+  it('ends when the admin who made it loses the role, even if it is already open', async () => {
+    const { b: admin } = await firstAdmin(), ben = await joined(admin);
+    await admin.send('PATCH', `/accounts/${ben.id}`, { admin: true });
+    const { body } = await ben.b.send('POST', '/invitations', { email: 'cara@example.com', kind: 'member' });
+    const cara = browser('192.0.2.50');
+    expect((await cara.send('POST', '/join', { token: body.token, email: 'cara@example.com', name: 'Cara' })).status).toBe(200);
+    expect((await admin.send('PATCH', `/accounts/${ben.id}`, { disabled: true })).status).toBe(200);
+    expect((await cara.register(await device(ORIGIN))).status).toBe(404);
+    expect(await db.query('SELECT 1 FROM accounts')).toHaveLength(2);
+  });
+
+  it('is for admins, and hides that from guests', async () => {
+    const { b: admin } = await firstAdmin(), member = await joined(admin), guest = await joined(admin, 'gus@example.com', 'guest');
+    for (const [who, status] of [[member.b, 403], [guest.b, 404], [browser('192.0.2.60'), 401]] as const) {
+      expect((await who.send('POST', '/invitations', { email: 'x@example.com', kind: 'member' })).status).toBe(status);
+      expect((await who.send('GET', '/invitations')).status).toBe(status);
+      expect((await who.send('GET', '/accounts')).status).toBe(status);
+      expect((await who.send('POST', `/accounts/${member.id}/reset`)).status).toBe(status);
+      expect((await who.send('PATCH', `/accounts/${member.id}`, { admin: true })).status).toBe(status);
+    }
+    expect((await admin.send('POST', '/invitations', { email: 'x@example.com', kind: 'guest', admin: true })).status).toBe(422);
+    expect((await admin.send('POST', '/invitations', { email: 'BEN@example.com ', kind: 'member' })).status).toBe(422);
+  });
+});
+
+describe('passkeys', () => {
+  it('refuses another origin, a replay, an unverified person and an unknown key', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { b, key } = await firstAdmin(), thief = browser('192.0.2.70');
+    expect((await thief.signIn(key, 'https://docs.example.com.evil.example')).status).toBe(400);
+    expect((await thief.signIn(await device(ORIGIN))).status).toBe(401);
+    // The same answer twice: the challenge is used up.
+    const options = await thief.send('GET', '/auth/passkey/generate-authenticate-options'), response = await key.sign(options.body.challenge), jar = new Map(thief.jar);
+    expect((await thief.send('POST', '/auth/passkey/verify-authentication', { response })).status).toBe(200);
+    thief.jar.clear(); for (const [k, v] of jar) thief.jar.set(k, v);
+    expect((await thief.send('POST', '/auth/passkey/verify-authentication', { response })).status).toBe(400);
+    expect(await thief.me()).toBeNull();
+    // A device that did not ask for a PIN, fingerprint or face.
+    expect((await b.register(await device(ORIGIN, false))).status).toBe(400);
+  });
+
+  it('refuses an old challenge', async () => {
+    const { key } = await firstAdmin(), b = browser();
+    const { body } = await b.send('GET', '/auth/passkey/generate-authenticate-options');
+    later(6);
+    expect((await b.send('POST', '/auth/passkey/verify-authentication', { response: await key.sign(body.challenge) })).status).toBe(400);
+  });
+
+  it('needs a recent sign-in to change how someone signs in', async () => {
+    const { b, key } = await firstAdmin(), second = await device(ORIGIN);
+    expect((await b.register(second)).status).toBe(200);
+    const { passkeys } = (await b.send('GET', '/account')).body;
+    expect(passkeys).toHaveLength(2);
+    expect(Object.keys(passkeys[0]).sort()).toEqual(['backed_up', 'created', 'id', 'name']);
+    later(11);
+    for (const x of [await b.register(await device(ORIGIN)), await b.send('POST', '/account/codes'), await b.send('DELETE', `/account/passkeys/${passkeys[0].id}`), await b.send('POST', '/invitations', { email: 'x@example.com', kind: 'member' })]) expect([x.status, x.body.code]).toEqual([403, 'confirm']);
+    expect((await b.signIn(key)).status).toBe(200);
+    expect((await b.send('DELETE', `/account/passkeys/${passkeys[0].id}`)).status).toBe(200);
+    expect((await b.send('DELETE', `/account/passkeys/${passkeys[1].id}`)).status).toBe(422);
+    expect(await actions()).toEqual(['account.join', 'passkey.add', 'passkey.remove']);
+  });
+
+  it('does not remove a passkey of someone else', async () => {
+    const { b: admin } = await firstAdmin(), ben = await joined(admin);
+    await admin.register(await device(ORIGIN));
+    const [mine] = (await admin.send('GET', '/account')).body.passkeys;
+    expect((await ben.b.send('DELETE', `/account/passkeys/${mine.id}`)).status).toBe(404);
+    expect((await admin.send('GET', '/account')).body.passkeys).toHaveLength(2);
+  });
+});
+
+describe('recovery', () => {
+  it('uses each code once, replaces the passkeys and ends the sessions', async () => {
+    const { b, key } = await firstAdmin(), { codes } = (await b.send('POST', '/account/codes')).body as { codes: string[] };
+    expect(new Set(codes).size).toBe(8);
+    expect(codes[0]).toMatch(/^[a-z0-9]{4}(-[a-z0-9]{4}){3}$/);
+    const lost = browser('192.0.2.80');
+    expect((await lost.send('POST', '/recover', { email: 'ben@example.com', code: codes[0] })).status).toBe(404);
+    expect((await lost.send('POST', '/recover', { email: 'Ana@Example.com', code: codes[0].toUpperCase().replaceAll('-', ' ') })).status).toBe(200);
+    // Until the new passkey exists nothing else has changed.
+    expect((await b.me()).name).toBe('Ana Lima');
+    const fresh = await device(ORIGIN);
+    expect((await lost.register(fresh)).status).toBe(200);
+    expect((await lost.me()).admin).toBe(true);
+    expect(await b.me()).toBeNull();
+    expect((await browser('192.0.2.81').signIn(key)).status).toBe(401);
+    expect((await browser('192.0.2.82').send('POST', '/recover', { email: 'ana@example.com', code: codes[0] })).status).toBe(404);
+    expect((await lost.send('GET', '/account')).body.codes).toBe(7);
+    expect(await db.query('SELECT 1 FROM notices')).not.toHaveLength(0);
+  });
+
+  it('lets an admin send a reset link, which works for one day', async () => {
+    const { b: admin } = await firstAdmin(), ben = await joined(admin);
+    const { body } = await admin.send('POST', `/accounts/${ben.id}/reset`);
+    const again = browser('192.0.2.90');
+    expect((await again.send('POST', '/join', { token: body.token, email: 'ben@example.com' })).status).toBe(200);
+    expect((await again.register(await device(ORIGIN))).status).toBe(200);
+    expect((await again.me()).id).toBe(ben.id);
+    expect((await browser('192.0.2.91').signIn(ben.key)).status).toBe(401);
+    const next = await admin.send('POST', `/accounts/${ben.id}/reset`);
+    later(24 * 60 + 1);
+    expect((await browser('192.0.2.92').send('POST', '/join', { token: next.body.token, email: 'ben@example.com' })).status).toBe(404);
+  });
+});
+
+describe('sessions', () => {
+  it('ends them when the account is disabled, and does not start new ones', async () => {
+    const { b: admin } = await firstAdmin(), ben = await joined(admin);
+    expect((await admin.send('PATCH', `/accounts/${ben.id}`, { disabled: true })).status).toBe(200);
+    expect(await ben.b.me()).toBeNull();
+    expect((await ben.b.send('GET', '/account')).status).toBe(401);
+    expect(await db.query('SELECT 1 FROM sessions WHERE account = ?', [ben.id])).toEqual([]);
+    expect((await browser('192.0.2.95').signIn(ben.key)).status).toBe(401);
+    expect(await db.query('SELECT 1 FROM sessions WHERE account = ?', [ben.id])).toEqual([]);
+  });
+
+  it('signs out here, or everywhere else', async () => {
+    const { b, key } = await firstAdmin(), phone = browser('192.0.2.96');
+    await phone.signIn(key);
+    const old = new Map(phone.jar);
+    expect((await phone.send('POST', '/auth/sign-out', {})).status).toBe(200);
+    phone.jar.clear(); for (const [k, v] of old) phone.jar.set(k, v);
+    expect(await phone.me()).toBeNull();
+    phone.jar.clear();
+    await phone.signIn(key);
+    expect((await b.send('POST', '/account/sessions/end-others')).body).toEqual({ ended: 1 });
+    expect(await phone.me()).toBeNull();
+    expect(await b.me()).not.toBeNull();
+  });
+
+  it('expires after a week without use', async () => {
+    const { b } = await firstAdmin();
+    later(6 * 24 * 60);
+    expect(await b.me()).not.toBeNull();
+    later(6 * 24 * 60);
+    expect(await b.me()).not.toBeNull();
+    later(7 * 24 * 60 + 1);
+    expect(await b.me()).toBeNull();
+  });
+
+  it('refuses a cookie that was changed or taken from the database', async () => {
+    const { b } = await firstAdmin(), eve = browser('192.0.2.97'), [{ token }] = await db.query<{ token: string }>('SELECT token FROM sessions');
+    for (const value of [token, `${token}.x`, `${b.jar.get(SESSION)!.slice(0, -6)}AAAAAA`]) { eve.jar.set(SESSION, value); expect(await eve.me()).toBeNull(); }
+  });
+
+  it('keeps every cookie on this host, out of scripts and out of requests from other sites', async () => {
+    const { b } = await firstAdmin();
+    expect(b.cookies.length).toBeGreaterThan(3);
+    for (const line of b.cookies) {
+      expect(line).toMatch(/^__Host-superstack\./);
+      for (const part of [/; Path=\/(;|$)/i, /; HttpOnly/i, /; Secure/i, /; SameSite=Strict/i]) expect(line).toMatch(part);
+      expect(line).not.toMatch(/domain=/i);
+    }
+  });
+});
+
+describe('requests', () => {
+  it('refuses a change that does not come from the site', async () => {
+    const { b } = await firstAdmin();
+    for (const origin of ['https://evil.example', 'null', '', 'http://docs.example.com', 'https://docs.example.com.evil.example']) {
+      for (const path of ['/invitations', '/account/codes', '/auth/sign-out', '/account/sessions/end-others']) expect((await b.send('POST', path, {}, { origin })).status).toBe(403);
+    }
+    expect(await b.me()).not.toBeNull();
+  });
+
+  it('opens only the parts of Better Auth that are used', async () => {
+    const { b } = await firstAdmin();
+    for (const [method, path] of [['POST', 'sign-up/email'], ['POST', 'sign-in/email'], ['POST', 'sign-in/social'], ['GET', 'get-session'], ['GET', 'list-sessions'], ['POST', 'update-user'], ['POST', 'delete-user'], ['POST', 'change-email'], ['POST', 'passkey/delete-passkey'], ['GET', 'passkey/list-user-passkeys'], ['GET', 'ok'], ['GET', 'error'], ['GET', 'sign-out'], ['POST', 'passkey//verify-registration'], ['POST', '%70asskey/delete-passkey']]) {
+      expect([path, (await b.send(method, `/auth/${path}`, method === 'POST' ? {} : undefined)).status]).toEqual([path, 404]);
+    }
+  });
+
+  it('does not register a passkey for a visitor', async () => {
+    const eve = browser('192.0.2.98');
+    expect((await eve.send('GET', '/auth/passkey/generate-register-options')).status).toBe(401);
+    eve.jar.set(CLAIM, 'f'.repeat(64));
+    expect((await eve.send('GET', '/auth/passkey/generate-register-options')).status).toBe(401);
+  });
+
+  it('does not mix a claim with an open session of someone else', async () => {
+    const { b: admin } = await firstAdmin(), { body } = await admin.send('POST', '/invitations', { email: 'ben@example.com', kind: 'member' });
+    // The admin opens the link on their own computer. The passkey goes to the new account.
+    await admin.send('POST', '/join', { token: body.token, email: 'ben@example.com', name: 'Ben Okoro' });
+    expect((await admin.register(await device(ORIGIN))).status).toBe(200);
+    expect((await admin.me()).name).toBe('Ben Okoro');
+    expect(await db.query("SELECT 1 FROM passkeys p JOIN accounts a ON a.id = p.account WHERE a.name = 'Ana Lima'")).toHaveLength(1);
+  });
+
+  it('limits attempts for each network, for ten minutes', async () => {
+    const post = (address: string) => browser(address).send('POST', '/recover', { email: 'ana@example.com', code: 'aaaa-aaaa-aaaa-aaaa' });
+    for (let i = 0; i < 10; i++) expect((await post(`2001:db8:1:1::${i}`)).status).toBe(404);
+    expect((await post('2001:db8:1:1::ffff')).status).toBe(429);
+    expect((await post('2001:db8:1:2::1')).status).toBe(404);
+    later(11);
+    expect((await post('2001:db8:1:1::1')).status).toBe(404);
+  });
+
+  it('refuses a body that is not small JSON, and never lets an answer be stored', async () => {
+    const b = browser();
+    expect((await b.send('POST', '/join', {}, { 'content-type': 'text/plain' })).status).toBe(422);
+    expect((await b.send('POST', '/join', { token: 'x'.repeat(70_000), email: 'a@example.com' })).status).toBe(422);
+    expect((await b.send('POST', '/join', [])).status).toBe(422);
+    expect((await b.send('POST', '/join', { token: { $ne: 1 }, email: 'a@example.com' })).status).toBe(422);
+    for (const path of ['/session', '/health', '/nope', '/account']) expect((await b.send('GET', path)).headers.get('cache-control')).toBe('no-store');
+  });
+
+  it('says nothing about an internal error, and keeps secrets out of the log', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {}), token = 'a'.repeat(64);
+    db.query = async () => { throw new Error('D1_ERROR: no such table: invitations'); };
+    const res = await browser().send('POST', '/join', { token, email: 'ana@example.com', name: 'Ana' });
+    expect([res.status, res.body]).toEqual([500, { error: 'Something went wrong. Try again.' }]);
+    expect(log).toHaveBeenCalled();
+    for (const value of [token, 'ana@example.com', SECRET]) expect(log.mock.calls.flat().map(String).join()).not.toContain(value);
+  });
+
+  it('stays off without a database, an address or a long secret', async () => {
+    for (const services of [{}, { db, origin: ORIGIN }, { db, origin: ORIGIN, secret: 'short' }, { origin: ORIGIN, secret: SECRET }]) {
+      app = createApp(services);
+      expect((await browser().send('GET', '/session')).status).toBe(404);
+      expect((await browser().send('GET', '/health')).status).toBe(200);
+    }
+  });
+
+  it('stays far below the statements that one request may use', async () => {
+    const { b, key } = await firstAdmin();
+    let most = 0;
+    const send = b.send;
+    b.send = async (...args) => { const before = db.count, res = await send(...args); most = Math.max(most, db.count - before); return res; };
+    await b.register(await device(ORIGIN)); await b.signIn(key); await b.send('POST', '/account/codes'); await b.send('GET', '/session');
+    expect(most).toBeLessThanOrEqual(25);
+  });
+});

@@ -1,10 +1,156 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { secureHeaders } from 'hono/secure-headers';
+import { CLAIM, cookie, FRESH, PATHS, SESSION, signIn, type Settings } from './auth';
+import { content } from './content';
+import { members, type Person } from './members';
+import type { Db } from './ports';
+import { Refusal } from './refusal';
 
-export const app = new Hono().basePath('/api');
+/** What a deployment provides. Without a database, an address or a long secret, only `/health` answers. */
+export interface Services extends Partial<Settings> {
+  db?: Db;
+  /** Allows making the first admin. Remove it afterwards. */
+  setup?: string;
+  /** The network address of the caller, from a header that the caller cannot set. */
+  caller?: (request: Request) => string | undefined;
+}
 
-app.use(secureHeaders({
-  contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
-  strictTransportSecurity: 'max-age=31536000',
-}));
-app.get('/health', (c) => c.json({ status: 'ok' }));
+const MAX_JSON = 64 * 1024;
+type Input = Record<string, unknown>;
+
+/** One home network has many IPv6 addresses, but one prefix. */
+const network = (address = 'unknown') => (address.includes(':') ? address.split(':').slice(0, 4).join(':') : address);
+const text = (value: unknown) => { if (typeof value !== 'string' || value.length > 1000) throw new Refusal(422, 'Something is missing or too long.'); return value; };
+
+export function createApp({ db, origin, secret, setup, caller }: Services = {}) {
+  const app = new Hono().basePath('/api');
+  const headers = secureHeaders({
+    contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
+    strictTransportSecurity: 'max-age=31536000',
+  });
+  app.use(headers);
+  // Answers depend on who asks, so nothing may keep them (T9).
+  app.use(async (c, next) => { await next(); c.header('Cache-Control', 'no-store'); });
+  app.notFound((c) => c.json({ error: 'Not found.' }, 404));
+  app.onError((e, c) => {
+    if (e instanceof Refusal) return c.json({ error: e.message, ...(e.code && { code: e.code }) }, e.status);
+    // The cause goes to the log of the server only.
+    console.error(e);
+    return c.json({ error: 'Something went wrong. Try again.' }, 500);
+  });
+  app.get('/health', (c) => c.json({ status: 'ok' }));
+  if (!db || !origin || !secret || secret.length < 32) return app;
+
+  const site = new URL(origin).origin, people = members(db), store = content(db), auth = signIn(db, people, { origin, secret });
+  /** `most` attempts in ten minutes for one network. The secret keeps the stored key from being turned back into an address. */
+  const limit = async (c: Context, kind: string, most: number) => people.attempt(`${secret}:${kind}:${network(caller?.(c.req.raw))}`, most, 600);
+  /** The session of this request, with the account as it is now. */
+  async function session(c: Context): Promise<{ person: Person; id: string; fresh: boolean } | undefined> {
+    if (!cookie(c.req.raw.headers, SESSION)) return undefined;
+    const found = await auth.api.getSession({ headers: c.req.raw.headers, query: { disableRefresh: true } });
+    const person = found && await people.active(found.user.id);
+    return person ? { person, id: found.session.id, fresh: Date.now() - new Date(found.session.createdAt).getTime() < FRESH * 1000 } : undefined;
+  }
+  async function signedIn(c: Context, fresh = false) {
+    const now = await session(c);
+    if (!now) throw new Refusal(401, 'Sign in first.', 'sign-in');
+    // A session left open on a shared computer must not be enough to add a way in (T14).
+    if (fresh && !now.fresh) throw new Refusal(403, 'Confirm with your passkey first.', 'confirm');
+    return now;
+  }
+  async function body(c: Context): Promise<Input> {
+    if (!/^application\/json\b/i.test(c.req.header('content-type') ?? '')) throw new Refusal(422, 'Send JSON.');
+    if (Number(c.req.header('content-length') ?? 0) > MAX_JSON) throw new Refusal(422, 'This is too large.');
+    const raw = await c.req.text();
+    if (raw.length > MAX_JSON) throw new Refusal(422, 'This is too large.');
+    let value: unknown;
+    try { value = JSON.parse(raw); } catch { throw new Refusal(422, 'Send JSON.'); }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Refusal(422, 'Send JSON.');
+    return value as Input;
+  }
+  const claim = (c: Context, value: string) => { c.header('Set-Cookie', `${CLAIM}=${value}; Path=/; Max-Age=${value ? 600 : 0}; HttpOnly; Secure; SameSite=Strict`, { append: true }); };
+
+  // A change must come from this site itself. Another site can send a form here, but not with this header (T13).
+  app.use(async (c, next) => {
+    if (!['GET', 'HEAD'].includes(c.req.method) && c.req.header('origin') !== site) throw new Refusal(403, 'This request did not come from the site.');
+    await next();
+  });
+
+  app.on(['GET', 'POST'], '/auth/*', async (c) => {
+    const path = new URL(c.req.url).pathname.slice('/api/auth'.length);
+    if (PATHS[path as keyof typeof PATHS] !== c.req.method) return c.notFound();
+    await limit(c, 'sign-in', 60);
+    const request = new Request(c.req.raw), registers = path.endsWith('register-options') || path === '/passkey/verify-registration';
+    if (registers) {
+      if (cookie(request.headers, CLAIM)) {
+        // The claim decides whose passkey this is, not a session that happens to be open on this device.
+        request.headers.set('cookie', (request.headers.get('cookie') ?? '').split(';').filter((x) => !x.trim().startsWith(`${SESSION}=`)).join(';'));
+      } else await signedIn(c, true);
+    }
+    const answer = await auth.handler(request), done = new Response(answer.ok ? answer.body : JSON.stringify({ error: (await answer.json().catch(() => null) as { message?: string } | null)?.message ?? 'That did not work. Try again.' }), answer);
+    if (!answer.ok) { done.headers.set('content-type', 'application/json'); done.headers.delete('content-length'); }
+    if (path.includes('/verify-') && answer.ok) {
+      // The browser needs only to know that it worked. The session token stays in its cookie.
+      const plain = new Response(JSON.stringify({ ok: true }), { headers: { 'content-type': 'application/json' } });
+      for (const value of answer.headers.getSetCookie()) plain.headers.append('set-cookie', value);
+      if (cookie(c.req.raw.headers, CLAIM)) plain.headers.append('set-cookie', `${CLAIM}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict`);
+      await people.tidy();
+      return plain;
+    }
+    return done;
+  });
+
+  app.get('/session', async (c) => {
+    const now = await session(c);
+    if (!now) return c.json({ person: null });
+    // Only this route makes the session last longer.
+    const answer = await auth.api.getSession({ headers: c.req.raw.headers, asResponse: true });
+    for (const value of answer.headers.getSetCookie()) c.header('Set-Cookie', value, { append: true });
+    return c.json({ person: { ...now.person, admin: !!now.person.admin }, fresh: now.fresh });
+  });
+
+  // Each of these gives a claim: ten minutes to register one passkey.
+  app.post('/join', async (c) => {
+    await limit(c, 'claim', 10);
+    const { token, email, name } = await body(c);
+    claim(c, await people.open(text(token), text(email), name === undefined ? undefined : text(name)));
+    return c.json({ ok: true });
+  });
+  app.post('/recover', async (c) => {
+    await limit(c, 'claim', 10);
+    const { email, code } = await body(c);
+    claim(c, await people.recover(text(email), text(code)));
+    return c.json({ ok: true });
+  });
+  app.post('/setup', async (c) => {
+    await limit(c, 'claim', 10);
+    const { secret: given, email, name } = await body(c);
+    claim(c, await people.setup(setup, text(given), text(email), text(name)));
+    return c.json({ ok: true });
+  });
+
+  app.get('/account', async (c) => {
+    const { person } = await signedIn(c);
+    return c.json({ passkeys: await people.passkeys(person.id), codes: await people.codesLeft(person.id) });
+  });
+  app.delete('/account/passkeys/:id', async (c) => { await people.removePasskey((await signedIn(c, true)).person.id, c.req.param('id')); return c.json({ ok: true }); });
+  app.post('/account/codes', async (c) => c.json({ codes: await people.renewCodes((await signedIn(c, true)).person.id) }));
+  app.post('/account/sessions/end-others', async (c) => { const now = await signedIn(c); return c.json({ ended: await people.endOtherSessions(now.person.id, now.id) }); });
+
+  app.get('/invitations', async (c) => c.json({ invitations: await people.invitations((await signedIn(c)).person.id) }));
+  app.post('/invitations', async (c) => {
+    const { person } = await signedIn(c, true), { email, kind, admin } = await body(c);
+    return c.json(await people.invite(person.id, email, kind as 'member' | 'guest', admin === true), 201);
+  });
+  app.delete('/invitations/:id', async (c) => { await people.withdraw((await signedIn(c)).person.id, c.req.param('id')); return c.json({ ok: true }); });
+  app.get('/accounts', async (c) => c.json({ accounts: await store.accounts((await signedIn(c)).person.id) }));
+  app.post('/accounts/:id/reset', async (c) => c.json(await people.reset((await signedIn(c, true)).person.id, c.req.param('id')), 201));
+  app.patch('/accounts/:id', async (c) => {
+    const { person } = await signedIn(c, true), { disabled, admin } = await body(c), id = c.req.param('id');
+    if ((typeof disabled === 'boolean') === (typeof admin === 'boolean')) throw new Refusal(422, 'Change one thing at a time.');
+    if (typeof disabled === 'boolean') await store.setDisabled(person.id, id, disabled);
+    else await store.setAdmin(person.id, id, admin as boolean);
+    return c.json({ ok: true });
+  });
+  return app;
+}

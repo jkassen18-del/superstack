@@ -6,6 +6,7 @@ import { Avatar, Palette, TemplateDialog } from './dialogs';
 import { SITE, TAGLINE } from './website';
 import { Icon } from './icons';
 import { me } from './sample';
+import { SignIn } from './SignIn';
 import { focusSoon, HEADING, StoreProvider, useApp } from './state';
 import { DraftsView, EditView, GraphPage, HomeView, PageView, SiteView } from './views';
 import { Welcome } from './Welcome';
@@ -63,7 +64,7 @@ function Shell() {
     return () => wide.removeEventListener('change', close);
   }, []);
   const mine = app.teams.filter((t) => t.role !== 'none' && t.id !== SITE), others = app.teams.filter((t) => t.role === 'none');
-  const name = page?.title ?? operation?.summary ?? api?.title ?? (site && (inApis ? `${site.name} APIs` : site.name)) ?? ({ welcome: 'Super Stack', home: 'Home', graph: 'Graph', drafts: 'Drafts' } as Record<string, string>)[route.view] ?? 'Not found';
+  const name = page?.title ?? operation?.summary ?? api?.title ?? (site && (inApis ? `${site.name} APIs` : site.name)) ?? ({ welcome: 'Super Stack', home: 'Home', graph: 'Graph', drafts: 'Drafts', 'sign-in': 'Sign in' } as Record<string, string>)[route.view] ?? 'Not found';
   useEffect(() => { document.title = route.view === 'welcome' ? TAGLINE : `${page && route.view === 'edit' ? 'Edit ' : ''}${name} | Super Stack`; }, [name, page, route]);
 
   const nav = (hash: string, label: string, icon: 'home' | 'graph' | 'drafts', count?: number) => (
@@ -109,6 +110,7 @@ function Shell() {
           {route.view === 'home' && <HomeView onSearch={() => setFind('')} />}
           {route.view === 'graph' && <GraphPage />}
           {route.view === 'drafts' && <DraftsView />}
+          {route.view === 'sign-in' && <SignIn />}
           {api && <ApiView api={api} operation={operation} />}
           {(route.view === 'site' || route.view === 'team-apis') && site && <SiteView team={site} section={route.view === 'team-apis' ? 'api' : undefined} />}
           {route.view === 'page' && page && <PageView page={page} />}
