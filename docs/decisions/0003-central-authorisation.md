@@ -110,6 +110,13 @@ Further rules:
   MCP, is refused if it adds a file that the person saving cannot already read
   and did not upload themselves for that page. Knowing a file's address is
   therefore never enough to gain access to it.
+- **APIs.** An API reference belongs to one team and has the same levels, shares
+  and rules as a published page. Importing one needs the role that could publish
+  it at that level. Only the people who could publish it at its present level may
+  share, change or remove it, or undo a removal. An endpoint link in a page opens
+  an API of that page's team, or one that the author names. If the reader cannot
+  open that API, the link looks the same as one to an endpoint that does not
+  exist.
 - **Trash.** A trashed page and its files are hidden from everyone else. A
   restored page has no shares and returns at team level, or as private if it was
   private. Making it wider again follows the rules above.

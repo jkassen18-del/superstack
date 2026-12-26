@@ -196,3 +196,83 @@ describe('graph movement', () => {
     expect(button('Pause the movement')).toBeUndefined();
   });
 });
+
+/** Findings F1 to F4 of the security review of the team APIs (OFF-159). */
+describe('team APIs', () => {
+  const spec = (title: string, paths: string[]) => JSON.stringify({ openapi: '3.1.0', info: { title, version: '1' }, paths: Object.fromEntries(paths.map((p) => [p, { get: { summary: `Read ${p}`, responses: { 200: { description: 'Yes' } } } }])) });
+  const api = (id: string) => app.apis.find((x) => x.id === id);
+  const role = (id: string, value: Team['role']) => act(async () => app.changeTeam(id, { role: value }));
+  const toast = () => box.querySelector('.toast')?.textContent;
+  /** The spy lives on pages, so the store is read again from one. */
+  const back = () => visit('/p/on-call');
+
+  it('does not let another team take over an endpoint link', async () => {
+    await open();
+    await act(async () => { app.addApi(spec('Copy', ['/health']), app.team('design'), 'company'); });
+    await act(async () => app.changePage('on-call', { body: '@[api](GET /health)' }));
+    expect(box.querySelector('a.endpoint')!.getAttribute('href')).toContain('/a/superstack-');
+    await act(async () => app.changePage('on-call', { team: 'people', visibility: 'company' }));
+    expect(box.querySelector('.endpoint')!.className).toContain('missing');
+  });
+
+  it('checks access again when an API is shared, removed or restored', async () => {
+    await open();
+    await role('engineering', 'viewer');
+    await act(async () => { expect(app.changeApi('deploys', { visibility: 'company', shares: [] })).toBe(false); });
+    expect(toast()).toContain('You cannot change who reads Deploys API');
+    await act(async () => { expect(app.removeApi('deploys')).toBe(false); });
+    expect(toast()).toContain('You cannot remove Deploys API');
+    expect(api('deploys')!.visibility).toBe('team');
+    await role('engineering', 'editor');
+    // A public API belongs to the owners.
+    await act(async () => { expect(app.removeApi('superstack')).toBe(false); expect(app.removeApi('nowhere')).toBe(false); });
+    await act(async () => { expect(app.removeApi('deploys')).toBe(true); });
+    await back();
+    expect(api('deploys')).toBeUndefined();
+    const undo = app.toast!.undo!;
+    await role('engineering', 'viewer');
+    await act(async () => undo());
+    expect(toast()).toContain('You can no longer restore');
+    expect(api('deploys')).toBeUndefined();
+    await role('engineering', 'editor');
+    await act(async () => { undo(); undo(); });
+    await back();
+    expect(app.apis.filter((x) => x.id === 'deploys')).toHaveLength(1);
+  });
+
+  it('refuses an import into a team where the role has just ended', async () => {
+    await open();
+    const before = app.team('engineering');
+    await role('engineering', 'viewer');
+    expect(() => app.addApi(spec('Late', ['/late']), before, 'team')).toThrow(/Only owners and editors/);
+  });
+
+  it('shows at most 50 results, and does not list every endpoint for the name of a team', async () => {
+    await open();
+    await act(async () => { app.addApi(spec('Big', Array.from({ length: 120 }, (_, i) => `/thing/${i}`)), app.team('engineering'), 'team'); });
+    const search = async (text: string) => { await act(async () => app.setFind(undefined)); await act(async () => app.setFind(text)); return [...box.querySelectorAll('#results li')].map((x) => x.textContent!); };
+    expect(await search('/thing/')).toHaveLength(50);
+    expect(box.querySelector('.palette .more')!.textContent).toContain('first 50 of 120');
+    const named = await search('engineering');
+    expect(named.filter((x) => x.includes('/thing/'))).toEqual([]);
+    expect(named.some((x) => x.startsWith('Big'))).toBe(true);
+    expect((await search('read /thing/7')).length).toBeGreaterThan(5);
+    expect(box.querySelector('.palette .more')).toBeNull();
+  });
+
+  it.each(['Cancel', 'typing'])('does not import a file that is still being read after %s', async (stop) => {
+    await open();
+    await visit('/d/design');
+    await press('Add API');
+    let finish!: (text: string) => void;
+    const input = box.querySelector<HTMLInputElement>('dialog input[type=file]')!, count = app.apis.length;
+    Object.defineProperty(input, 'files', { value: [{ size: 10, text: () => new Promise<string>((r) => { finish = r; }) }] });
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+    if (stop === 'Cancel') await press('Cancel');
+    else await act(async () => { const area = box.querySelector('dialog textarea')!; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, 'x'); area.dispatchEvent(new Event('input', { bubbles: true })); });
+    await act(async () => finish(spec('Late', ['/late'])));
+    expect(location.pathname).toBe('/d/design');
+    await back();
+    expect(app.apis).toHaveLength(count);
+  });
+});

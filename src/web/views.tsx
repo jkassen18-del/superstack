@@ -321,6 +321,7 @@ export function EditView({ page }: { page: Page }) {
         <div className="write">
           <label className="sr" htmlFor="title">Title</label>
           <input id="title" value={title} onChange={(e) => update(e.target.value, body)} placeholder="Page title" />
+          <h1 className="sr">Edit {page.title}</h1>
           {mode === 'visual' && !long && body.length > LONG && <p className="hint wide" role="status">This page is very long. Next time it will open only in Markdown.</p>}
           {mode === 'visual' && long ? <p className="hint wide" role="status">This page is too long for the visual editor. Choose Markdown above to change it.</p> : mode === 'visual' ? (
             <Boundary reset={`${round}`} fallback={<p className="hint wide">This page cannot be shown in the visual editor. Your text is kept: choose Markdown above to change it.</p>}>

@@ -110,6 +110,7 @@ test.
 | Page, preview card, page metadata | `can` | Content, title or existence | OFF-146 |
 | Hub, page tree, navigation, counts | `readableBy` | Titles, number of hidden pages | OFF-146 |
 | Drafts, history, diffs and trash | `can` on page and revision; `readableBy` for lists | Unpublished or formerly private text | OFF-147 |
+| Team API sections, reference pages and endpoint links | `can` on the API; `readableBy` for lists | Title, endpoints or existence of an API | OFF-146 |
 | Search, snippets, link suggestions | `readableBy` | Hits, snippets, totals | OFF-148 |
 | Wiki links and backlinks | `readableBy` | Target or source titles | OFF-148 |
 | Graph nodes and edges | `readableBy` on both ends | Hidden nodes, edges to them | OFF-148 |
@@ -117,7 +118,7 @@ test.
 | PDF, DOCX and XLSX export | `can`, or `readableBy` for several pages | Anything not visible on screen | OFF-149 |
 | MCP search, read and export | Same functions, limited by token scope | As above | OFF-151 |
 | Audit log, transfer and role notifications | Admin or the named recipient; page IDs only | Titles or text of private pages | OFF-146 |
-| Member and team lists | Members only; a guest sees only the names of teams that shared a page with them; an anonymous visitor to a team without public pages gets a 404 | Names, email addresses, team names | OFF-146 |
+| Member and team lists | Members only; a guest sees only the names of teams with a page they can read, public pages included; an anonymous visitor to a team without public pages gets a 404 | Names, email addresses, team names | OFF-146 |
 | Feeds, sitemap, email and notifications, if added | As an anonymous viewer or the recipient | Titles of restricted pages | The issue adding it |
 
 Backups are the one bulk read outside the policy. See T27.
@@ -149,6 +150,9 @@ listed under residual risks.
 | T9 | F2 | E | A request sets fields it should not, such as author, role or visibility | 3x4 | Critical | Validate against an explicit list of fields; separate operations for visibility, sharing and roles | Extra fields are rejected or ignored, per operation | OFF-146 | Low |
 | T10 | P4 | T, I | Crafted input alters SQL or search syntax | 3x4 | Critical | Bound parameters only; search text converted to quoted terms | Injection and malformed search tests | OFF-146, OFF-148 | Low |
 | T41 | P4 | I | Old shares still admit people after a page is made private, restored or transferred, or after a member becomes a guest | 3x3 | High | Each of these changes removes the shares concerned | Make each change, then read the page as the former recipient | OFF-146 | Low |
+| T46 | TB3 | S, I | Another team imports an API with the same path, and an endpoint link in a page opens that one instead, to imitate it or collect tokens | 3x3 | High | A link opens only an API of the page's own team, unless the author names another; an API the reader cannot open looks like a missing one | Colliding import test; hidden and missing endpoints compared | OFF-159 | Low |
+| T47 | F2 | E | Someone without the role imports, shares, removes or restores an API through an old screen or the undo button | 3x3 | High | The function that makes the change checks the role itself, at that moment; the server does the same with the policy | Refusal test for each role and action, also after the role ends | OFF-159, OFF-146 | Low |
+| T48 | TB4 | D, T | An OpenAPI file freezes the browser, fills the search results, or is added after the person cancels | 3x2 | Medium | Limits on file size, depth, endpoints and fields; at most 50 search results; cancelling stops the import; references to other files are ignored; text is shown as text | Oversized, deep and cyclic file tests; cancelled import test | OFF-157, OFF-159 | Low |
 
 ### Sign-in
 
@@ -170,7 +174,7 @@ listed under residual risks.
 | T19 | F5 | E, I, P | A video embed loads a hostile frame, or tells the video host what someone is reading | 3x3 | High | Store host and video ID, not markup; exact allow-list of hosts, matched by `frame-src`; sandboxed frame; load on click; no page address in the referrer | Look-alike host tests; no request to the host before a click | OFF-147 | Low |
 | T20 | TB4 | I | An external image tracks readers, or carries data out in its address | 3x3 | High | Images only from this site, or drawn in the page (`img-src 'self' data:`); external images are shown as links | Render test and header test | OFF-147 | Low |
 | T21 | F11 | E, I | An uploaded HTML or SVG file runs script on the site's address | 3x4 | Critical | Type allow-list checked by content; `nosniff`; download by default; only safe image and video types shown inline | Upload and response tests with disguised files | OFF-149 | Low |
-| T22 | F2, F11 | I | A file address is guessed or forwarded, or a removed or unpublished file is requested, and skips permissions | 3x4 | Critical | Private bucket; files served through P4 only when the viewer can read a revision that uses them; a save cannot add a file the person cannot already read or did not upload; no pre-signed links | Request the file as every viewer type and after revocation; also a file used only in a private revision, and one used only in a draft of a public page; saving a revision that adds an unreadable file, on the same page or another, is refused | OFF-149 | Low |
+| T22 | F2, F11 | I | A file address is guessed or forwarded, or a removed or unpublished file is requested, and skips permissions | 3x4 | Critical | Private bucket; files served through P4 only when the viewer can read a revision that uses them; a save cannot add a file that the person cannot already read and did not upload; no pre-signed links | Request the file as every viewer type and after revocation; also a file used only in a private revision, and one used only in a draft of a public page; saving a revision that adds an unreadable file, on the same page or another, is refused | OFF-149 | Low |
 | T23 | E1 | E | An exported cell runs as a formula in a spreadsheet | 3x3 | High | Write user text as text cells, never formulas | Cells starting with `=`, `+`, `-`, `@`, tab and carriage return | OFF-149 | Low |
 | T24 | E1 | T, D | An imported DOCX or XLSX carries script or expands until the browser fails | 3x2 | Medium | Import in the browser with size limits; output passes the same Markdown rules on the server | Hostile and oversized file tests | OFF-149 | Low |
 | T25 | F2 | T | Two people save at once and one overwrites the other | 3x2 | Medium | Version check on save; the refused text is kept for the user | Concurrent save test | OFF-147 | Low |

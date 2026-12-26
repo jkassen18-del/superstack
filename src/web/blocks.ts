@@ -15,7 +15,7 @@ export const blocks: Block[] = [
   { name: 'Expand', about: 'Hide detail until opened', before: ':::details More detail\n', sample: 'Hidden until opened', after: '\n:::' },
   { name: 'Table', about: 'Rows and columns', before: '| Name | Owner |\n|---|---|\n| ', sample: 'First', after: ' | Noor Ellis |' },
   { name: 'Video', about: 'Plays inside the page', before: '@[video](', sample: 'Video title', after: ')' },
-  { name: 'API endpoint', about: 'A live link to the API reference', before: '@[api](', sample: 'GET /pages/{id}', after: ')' },
+  { name: 'API endpoint', about: 'A live link to an API of this team', before: '@[api](', sample: 'GET /pages/{id}', after: ')' },
   { name: 'Chart', about: 'Bars drawn from a table', before: ':::chart bar ', sample: 'Requests by month', after: MONTHS },
   { name: 'Diagram', about: 'Boxes and arrows from text', before: '```mermaid ', sample: 'How it works', after: '\nflowchart LR\n  A[Start] --> B{Ready?}\n  B -->|Yes| C[Go]\n  B -->|No| A\n```' },
   { name: 'Subheading', about: 'A smaller heading', before: '### ', sample: 'Subheading', more: true },
