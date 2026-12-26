@@ -1,5 +1,5 @@
 import { lazy, Suspense, useMemo, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react';
-import { at, go } from './address';
+import { at, go, SHORTCUT } from './address';
 import { Avatar, Dialog, HistoryDialog, Level, LevelPicker, ShareDialog, SharesGo, ThemeDialog } from './dialogs';
 import { Endpoint, ImportDialog, TeamApis } from './ApiView';
 import { Boundary } from './Boundary';
@@ -33,6 +33,8 @@ function PageList({ pages, showTeam }: { pages: Page[]; showTeam?: boolean }) {
   );
 }
 
+const count = (n: number) => (n === 1 ? '1 page' : `${n} pages`);
+
 const Banner = ({ team }: { team: Team }) => {
   const { published, teams } = useApp();
   return team.banner === 'graph' ? <GraphView still label="" pages={published.filter((x) => x.team === team.id)} teams={teams} /> : null;
@@ -46,11 +48,11 @@ export function HomeView({ onSearch }: { onSearch: () => void }) {
   return (
     <div className="home">
       <section className="hero">
-        <div className="hero-text">
+        <header>
           <h1>Everything your teams know, connected</h1>
-          <button className="big-search" onClick={onSearch}><Icon name="search" size={18} />Search pages and sites<kbd>⌘K</kbd></button>
-          <p className="sample">Preview with invented sample data. Changes last until you reload.</p>
-        </div>
+          <button className="big-search" onClick={onSearch}><Icon name="search" size={18} />Search pages and sites<kbd>{SHORTCUT}</kbd></button>
+          <p className="sample">Sample data. Changes last until you reload.</p>
+        </header>
         <GraphView pages={published} teams={teams} label="Pages and the links between them" />
       </section>
       <section>
@@ -59,7 +61,7 @@ export function HomeView({ onSearch }: { onSearch: () => void }) {
           {teams.map((t) => (
             <li key={t.id} style={tone(t.color)}><a href={at(`/d/${t.id}`)}>
               <div className="cover"><Banner team={t} /></div>
-              <div><h3>{t.name}</h3><p>{t.about}</p></div>
+              <div><h3>{t.name}</h3><p>{t.about}</p><small>{count(published.filter((x) => x.team === t.id).length)}</small></div>
             </a></li>
           ))}
         </ul>

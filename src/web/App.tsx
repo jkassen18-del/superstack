@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { at, follow, here, parseRoute } from './address';
+import { at, follow, here, parseRoute, SHORTCUT } from './address';
 import { ApiView } from './ApiView';
 import { Boundary } from './Boundary';
 import { Avatar, Palette, TemplateDialog } from './dialogs';
@@ -89,7 +89,7 @@ function Shell() {
       {menu && <div className="scrim" onClick={() => setMenu(false)} />}
       <aside id="sidebar" className="sidebar">
         <a className="brand" href={at('/')}><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1.500 18.500 6 10 10.500 1.500 6z" fill="currentColor" /><path d="m1.500 10 8.500 4.500L18.500 10M1.500 14l8.500 4.500 8.500-4.500" fill="none" stroke="currentColor" strokeWidth="1.700" /></svg>Super Stack</a>
-        <button className="find" onClick={() => setFind('')}><Icon name="search" />Search<kbd>⌘K</kbd></button>
+        <button className="find" onClick={() => setFind('')}><Icon name="search" />Search<kbd>{SHORTCUT}</kbd></button>
         <nav aria-label="Super Stack" className="sites about-us">{sites([app.team(SITE)])}</nav>
         <nav aria-label="Sample organisation">
           <h2>Sample organisation</h2>

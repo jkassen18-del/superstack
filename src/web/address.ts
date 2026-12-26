@@ -46,3 +46,6 @@ export function follow(moved: () => void) {
   document.addEventListener('click', click);
   return () => { window.removeEventListener(event, moved); document.removeEventListener('click', click); };
 }
+
+/** The keys that open search, as this computer writes them. */
+export const SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
