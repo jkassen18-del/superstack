@@ -3,6 +3,7 @@ import { secureHeaders } from 'hono/secure-headers';
 import { CLAIM, cookie, FRESH, PATHS, SESSION, signIn, type Settings } from './auth';
 import { content } from './content';
 import { members, type Person } from './members';
+import { pagesApi } from './pages-api';
 import type { Db } from './ports';
 import { Refusal } from './refusal';
 
@@ -58,11 +59,11 @@ export function createApp({ db, origin, secret, setup, caller }: Services = {}) 
     if (fresh && !now.fresh) throw new Refusal(403, 'Confirm with your passkey first.', 'confirm');
     return now;
   }
-  async function body(c: Context): Promise<Input> {
+  async function body(c: Context, most = MAX_JSON): Promise<Input> {
     if (!/^application\/json\b/i.test(c.req.header('content-type') ?? '')) throw new Refusal(422, 'Send JSON.');
-    if (Number(c.req.header('content-length') ?? 0) > MAX_JSON) throw new Refusal(422, 'This is too large.');
+    if (Number(c.req.header('content-length') ?? 0) > most) throw new Refusal(422, 'This is too large.');
     const raw = await c.req.text();
-    if (raw.length > MAX_JSON) throw new Refusal(422, 'This is too large.');
+    if (raw.length > most) throw new Refusal(422, 'This is too large.');
     let value: unknown;
     try { value = JSON.parse(raw); } catch { throw new Refusal(422, 'Send JSON.'); }
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Refusal(422, 'Send JSON.');
@@ -151,6 +152,11 @@ export function createApp({ db, origin, secret, setup, caller }: Services = {}) 
     if (typeof disabled === 'boolean') await store.setDisabled(person.id, id, disabled);
     else await store.setAdmin(person.id, id, admin as boolean);
     return c.json({ ok: true });
+  });
+  pagesApi(app, store, {
+    viewer: async (c) => (await session(c))?.person.id ?? null,
+    member: async (c, fresh) => (await signedIn(c, fresh)).person.id,
+    body,
   });
   return app;
 }

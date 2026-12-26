@@ -9,10 +9,9 @@
     migrations/       Database schema, in the order of the file names
     tests/            Vitest
 
-The API answers `/api/health` and, once a database and secrets are set, sign-in
-and accounts. The content repository below is tested, but no address reads pages
-from it yet. The website still shows sample data, and changes made in it are lost
-when the page is reloaded.
+The API answers `/api/health` and, once a database and secrets are set, sign-in,
+accounts, pages and teams. The website does not use the pages of the API yet: it
+still shows sample data, and changes made in it are lost when it is reloaded.
 
 ### Addresses
 
@@ -35,6 +34,9 @@ beside invented sample teams. Both are replaced when pages come from the API.
   function takes the viewer first, and refuses with 404, 403, 409 or 422.
   `tests/boundary.test.ts` fails when other server code reads those tables or
   runs a query.
+- `src/shared/pages-api.ts` gives these functions an address each. It only checks
+  the kind of each value. `tests/pages-api.test.ts` lists every address of the
+  API, so a new one fails until it is checked for leaks and refusals too.
 - A change reads the facts, decides, and then writes in one transaction. The
   first statement checks that the facts are still true. The others, including
   the audit entry, take effect only if the first one did.

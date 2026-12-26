@@ -14,7 +14,8 @@ it('reaches content only through the repository, which asks for a viewer', () =>
   const tables = [...readFileSync(new URL('../migrations/0001_content.sql', import.meta.url), 'utf8').matchAll(/CREATE TABLE (\w+)/g)].map((m) => m[1]);
   expect(tables).toContain('pages');
   const reads = (names: string[]) => new RegExp(`\\b(?:FROM|JOIN|INTO|UPDATE|TABLE)\\s+["'\`\\[]?(?:${names.join('|')})\\b`, 'i');
-  const runs = /\.\s*(?:query|batch|prepare|exec)\b|\[\s*['"`](?:query|batch|prepare|exec)['"`]\s*\]/;
+  // `c.req.query` reads the address of a request.
+  const runs = /(?<!\bc\.req)\.\s*(?:query|batch|prepare|exec)\b|\[\s*['"`](?:query|batch|prepare|exec)['"`]\s*\]/;
   for (const file of files.filter((f) => !CONTENT.includes(f))) {
     const signsIn = SIGN_IN.includes(file);
     expect([file, reads(signsIn ? tables.filter((t) => !SIGN_IN_TABLES.includes(t)) : tables).exec(read(file))?.[0]]).toEqual([file, undefined]);
