@@ -120,7 +120,7 @@ export function createApp({ db, origin, secret, setup, caller }: Services = {}) 
       } else await signedIn(c, true);
     }
     const answer = await auth.handler(request), done = new Response(answer.ok ? answer.body : JSON.stringify({ error: (await answer.json().catch(() => null) as { message?: string } | null)?.message ?? 'That did not work. Try again.' }), answer);
-    if (!answer.ok) { done.headers.set('content-type', 'application/json'); done.headers.delete('content-length'); }
+    if (!answer.ok) { done.headers.set('content-type', 'application/json'); done.headers.delete('content-length'); done.headers.delete('set-cookie'); }
     if (checks && !answer.ok) await limit(c, 'sign-in', 60);
     if (checks && answer.ok) {
       // The browser needs only to know that it worked. The session token stays in its cookie.

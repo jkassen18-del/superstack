@@ -136,7 +136,7 @@ describe('invitations', () => {
     const { body } = await ben.b.send('POST', '/invitations', { email: 'cara@example.com', kind: 'member' });
     const cara = browser('192.0.2.50');
     expect((await cara.send('POST', '/join', { token: body.token, email: 'cara@example.com', name: 'Cara' })).status).toBe(200);
-    expect((await admin.send('PATCH', `/accounts/${ben.id}`, { disabled: true })).status).toBe(200);
+    expect((await admin.send('PATCH', `/accounts/${ben.id}`, { admin: false })).status).toBe(200);
     expect((await cara.register(await device(ORIGIN))).status).toBe(404);
     expect(await db.query('SELECT 1 FROM accounts')).toHaveLength(2);
   });
@@ -275,12 +275,13 @@ describe('after the passkeys are replaced', () => {
   });
 
   it('leaves the codes and links of other people alone', async () => {
-    const { admin, codes, reset } = await start(), mine = (await admin.send('POST', '/account/codes')).body.codes as string[], token = await reset();
-    const { body } = await admin.send('POST', '/invitations', { email: 'cara@example.com', kind: 'member' }), lost = browser('192.0.2.117');
-    await lost.send('POST', '/recover', { email: 'ana@example.com', code: mine[0] });
-    expect((await lost.register(await device(ORIGIN))).status).toBe(200);
-    expect((await recover('192.0.2.118', codes[0])).status).toBe(200);
-    expect((await useLink('192.0.2.119', token)).status).toBe(200);
+    const { admin, ben, codes } = await start(), dan = await joined(admin, 'dan@example.com'), mine = (await admin.send('POST', '/account/codes')).body.codes as string[];
+    const link = (await admin.send('POST', `/accounts/${dan.id}/reset`)).body.token, { body } = await admin.send('POST', '/invitations', { email: 'cara@example.com', kind: 'member' });
+    const owner = await recover('192.0.2.117', codes[0]);
+    expect((await owner.b.register(await device(ORIGIN))).status).toBe(200);
+    expect((await owner.b.me()).id).toBe(ben.id);
+    expect((await browser('192.0.2.118').send('POST', '/recover', { email: 'ana@example.com', code: mine[0] })).status).toBe(200);
+    expect((await browser('192.0.2.119').send('POST', '/join', { token: link, email: 'dan@example.com' })).status).toBe(200);
     expect((await browser('192.0.2.120').send('POST', '/join', { token: body.token, email: 'cara@example.com', name: 'Cara' })).status).toBe(200);
   });
 
@@ -292,6 +293,43 @@ describe('after the passkeys are replaced', () => {
     expect((await useLink('192.0.2.123', token)).status).toBe(404);
     // The passkey itself still works.
     expect((await browser('192.0.2.124').signIn(ben.key)).status).toBe(200);
+  });
+});
+
+describe('the invitations and reset links that an admin made', () => {
+  /** Ben is an admin who invites someone and resets Cara. Ana, another admin, does the same. */
+  async function start() {
+    const { b: ana } = await firstAdmin(), ben = await joined(ana), cara = await joined(ana, 'cara@example.com');
+    await ana.send('PATCH', `/accounts/${ben.id}`, { admin: true });
+    const make = async (b: typeof ana, email: string) => (await b.send('POST', '/invitations', { email, kind: 'member', admin: true })).body.token as string;
+    const link = async (b: typeof ana) => (await b.send('POST', `/accounts/${cara.id}/reset`)).body.token as string;
+    return { ana, ben, make, link };
+  }
+  let last = 140;
+  const use = async (token: string, email: string) => (await browser(`192.0.2.${last++}`).send('POST', '/join', { token, email, name: 'Someone' })).status;
+
+  it('end when their passkeys are replaced by a reset link', async () => {
+    const { ana, ben, make, link } = await start(), bad = await make(ben.b, 'bad@example.com'), reset = await link(ben.b), good = await make(ana, 'good@example.com');
+    const { body } = await ana.send('POST', `/accounts/${ben.id}/reset`), owner = browser('192.0.2.134');
+    await owner.send('POST', '/join', { token: body.token, email: 'ben@example.com' });
+    // Nothing ends before the new passkey exists.
+    expect((await ana.send('GET', '/invitations')).body.invitations).toHaveLength(4);
+    expect((await owner.register(await device(ORIGIN))).status).toBe(200);
+    expect([await use(bad, 'bad@example.com'), await use(reset, 'cara@example.com'), await use(good, 'good@example.com')]).toEqual([404, 404, 200]);
+  });
+
+  it('end when they use a recovery code', async () => {
+    const { ana, ben, make } = await start(), bad = await make(ben.b, 'bad@example.com'), good = await make(ana, 'good@example.com');
+    const { codes } = (await ben.b.send('POST', '/account/codes')).body, owner = browser('192.0.2.135');
+    await owner.send('POST', '/recover', { email: 'ben@example.com', code: codes[0] });
+    expect((await owner.register(await device(ORIGIN))).status).toBe(200);
+    expect([await use(bad, 'bad@example.com'), await use(good, 'good@example.com')]).toEqual([404, 200]);
+  });
+
+  it('end when they are disabled, and do not come back', async () => {
+    const { ana, ben, make, link } = await start(), bad = await make(ben.b, 'bad@example.com'), good = await make(ana, 'good@example.com'), reset = await link(ben.b);
+    for (const disabled of [true, false]) expect((await ana.send('PATCH', `/accounts/${ben.id}`, { disabled })).status).toBe(200);
+    expect([await use(bad, 'bad@example.com'), await use(reset, 'cara@example.com'), await use(good, 'good@example.com')]).toEqual([404, 404, 200]);
   });
 });
 
@@ -328,7 +366,8 @@ describe('a request that runs while the passkeys are replaced', () => {
   it('starts no session with an old passkey', async () => {
     const { ben, owner, reset } = await start(), thief = browser('192.0.2.131');
     before('INSERT INTO sessions', reset);
-    expect((await thief.signIn(ben.key)).status).toBe(401);
+    const refused = await thief.signIn(ben.key);
+    expect([refused.status, refused.headers.getSetCookie()]).toEqual([401, []]);
     expect(await thief.me()).toBeNull();
     expect(await count('sessions', ben.id)).toBe(1);
     expect((await owner.me()).id).toBe(ben.id);

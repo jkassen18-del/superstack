@@ -184,8 +184,8 @@ export function members(db: Db, clock = () => Date.now(), newId = () => crypto.r
 
     /**
      * Uses up the invitation and saves the checked passkey. A new account appears here, and an existing one loses its old
-     * passkeys and sessions, and every other code, link and claim: any of them may be in the wrong hands (T11). It is one
-     * transaction, so nobody ends up with an account and no way in.
+     * passkeys and sessions, every other code, link and claim, and the open invitations and links that it made as an admin:
+     * any of them may be in the wrong hands (T11). It is one transaction, so nobody ends up with an account and no way in.
      */
     async finish(claim: string, invitation: string, account: string, passkey: Row): Promise<void> {
       const hashed = await hash(claim), stamp = newId(), entry = newId(), now = time();
@@ -201,7 +201,7 @@ export function members(db: Db, clock = () => Date.now(), newId = () => crypto.r
         },
         { sql: `INSERT INTO accounts (id, name, kind, admin, email, email_verified, created, updated) SELECT ?, i.name, i.kind, i.admin, i.email, 0, ?, ? ${from} AND i.account IS NULL`, params: [account, now, now, invitation, stamp] },
         ...['passkeys', 'sessions', 'codes'].map((table) => ({ sql: `DELETE FROM ${table} WHERE account = ? AND ${mine.sql}`, params: [account, ...mine.params] })),
-        { sql: `DELETE FROM invitations WHERE account = ? AND used IS NULL AND ${mine.sql}`, params: [account, ...mine.params] },
+        { sql: `DELETE FROM invitations WHERE (account = ? OR actor = ?) AND used IS NULL AND ${mine.sql}`, params: [account, account, ...mine.params] },
         save(account, passkey, mine),
         { sql: `INSERT INTO audit (id, at, actor, action, subject) SELECT ?, ?, ?, CASE WHEN i.account IS NULL THEN 'account.join' ELSE 'account.passkeys' END, ? ${from}`, params: [entry, now, account, account, invitation, stamp] },
         { sql: `INSERT INTO notices (account, entry) SELECT i.actor, ? ${from} AND EXISTS (SELECT 1 FROM accounts x WHERE x.id = i.actor)`, params: [entry, invitation, stamp] },
