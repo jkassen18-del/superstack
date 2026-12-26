@@ -112,6 +112,7 @@ export function createApp({ db, origin, secret, setup, caller }: Services = {}) 
       ...(c.req.method === 'POST' && { body: JSON.stringify(checks ? { response: (await body(c)).response } : {}) }),
     });
     request.headers.delete('content-length');
+    if (c.req.method === 'POST') request.headers.set('content-type', 'application/json');
     if (registers) {
       if (cookie(request.headers, CLAIM)) {
         // The claim decides whose passkey this is, not a session that happens to be open on this device.
@@ -166,7 +167,7 @@ export function createApp({ db, origin, secret, setup, caller }: Services = {}) 
     return c.json({ passkeys: await people.passkeys(person.id), codes: await people.codesLeft(person.id) });
   });
   app.delete('/account/passkeys/:id', async (c) => { const now = await signedIn(c, true); await people.removePasskey(now.person.id, c.req.param('id'), now.id); return c.json({ ok: true }); });
-  app.post('/account/codes', async (c) => c.json({ codes: await people.renewCodes((await signedIn(c, true)).person.id) }));
+  app.post('/account/codes', async (c) => { const now = await signedIn(c, true); return c.json({ codes: await people.renewCodes(now.person.id, now.id) }); });
   app.post('/account/sessions/end-others', async (c) => { const now = await signedIn(c); return c.json({ ended: await people.endOtherSessions(now.person.id, now.id) }); });
 
   app.get('/invitations', async (c) => c.json({ invitations: await people.invitations((await signedIn(c)).person.id) }));

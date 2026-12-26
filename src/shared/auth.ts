@@ -1,6 +1,6 @@
 import { passkey } from '@better-auth/passkey';
 import { createAdapterFactory } from '@better-auth/core/db/adapter';
-import { APIError, createAuthMiddleware } from 'better-auth/api';
+import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
 import { setSessionCookie } from 'better-auth/cookies';
 import { betterAuth } from 'better-auth/minimal';
 import type { Db, Value } from './ports';
@@ -105,9 +105,9 @@ function storage(db: Db, savePasskey: (row: Row) => Promise<void>) {
 
 export function signIn(db: Db, people: Members, { origin, secret }: Settings) {
   const url = new URL(origin);
-  /** Registrations that started with a claim, by credential, between the check of the passkey and saving it. */
-  const joining = new Map<string, (row: Row) => Promise<void>>();
-  const refuse = (e: unknown) => { throw e instanceof Refusal ? new APIError(e.status === 404 ? 'NOT_FOUND' : 'UNPROCESSABLE_ENTITY', { message: e.message }) : e; };
+  /** How to save each passkey that was checked, by credential: with a claim, or with the session that asked. */
+  const saving = new Map<string, (row: Row) => Promise<void>>();
+  const refuse = (e: unknown) => { throw e instanceof Refusal ? new APIError(e.status === 404 ? 'NOT_FOUND' : e.status === 401 ? 'UNAUTHORIZED' : 'UNPROCESSABLE_ENTITY', { message: e.message }) : e; };
   return betterAuth({
     appName: 'Super Stack', baseURL: url.origin, basePath: '/api/auth', secret, trustedOrigins: [url.origin],
     telemetry: { enabled: false },
@@ -115,9 +115,10 @@ export function signIn(db: Db, people: Members, { origin, secret }: Settings) {
     rateLimit: { enabled: false },
     logger: { level: 'error' },
     database: storage(db, async (row) => {
-      const join = joining.get(String(row.credential));
-      joining.delete(String(row.credential));
-      await (join ? join(row) : people.addPasskey(String(row.account), row)).catch(refuse);
+      const save = saving.get(String(row.credential));
+      saving.delete(String(row.credential));
+      if (!save) throw new Error('A passkey that was not checked.');
+      await save(row).catch(refuse);
     }),
     user: { modelName: 'accounts', fields: { emailVerified: 'email_verified', createdAt: 'created', updatedAt: 'updated' } },
     session: {
@@ -144,11 +145,16 @@ export function signIn(db: Db, people: Members, { origin, secret }: Settings) {
           return { id: claim.id, name: claim.email, displayName: claim.name };
         },
         afterVerification: async ({ ctx, user, verification }) => {
-          const claim = cookie(ctx.headers, CLAIM);
-          if (!claim) return;
+          const claim = cookie(ctx.headers, CLAIM), credential = verification.registrationInfo!.credential.id;
+          if (!claim) {
+            const now = await getSessionFromCtx(ctx);
+            if (!now || now.user.id !== user.id) throw new APIError('UNAUTHORIZED', { message: 'Sign in first.' });
+            saving.set(credential, (row) => people.addPasskey(now.user.id, now.session.id, row));
+            return;
+          }
           const to = await people.destination(claim);
           if (!to || to.invitation !== user.id) throw new APIError('NOT_FOUND', { message: 'This link or code has ended.' });
-          joining.set(verification.registrationInfo!.credential.id, (row) => people.finish(claim, to.invitation, to.account, row));
+          saving.set(credential, (row) => people.finish(claim, to.invitation, to.account, row));
           return { userId: to.account };
         },
       },
@@ -157,11 +163,19 @@ export function signIn(db: Db, people: Members, { origin, secret }: Settings) {
     hooks: {
       // Someone who has just joined or recovered is signed in with the passkey they made.
       after: createAuthMiddleware(async (ctx) => {
+        const ended = () => new APIError('UNAUTHORIZED', { message: 'This passkey was replaced. Sign in again.' });
+        if (ctx.path === '/passkey/verify-authentication') {
+          const made = ctx.context.newSession;
+          if (made && !(await people.keepSession(made.session.id, String(ctx.body.response.id)))) throw ended();
+          return;
+        }
         if (ctx.path !== '/passkey/verify-registration' || !cookie(ctx.headers, CLAIM)) return;
-        const made = ctx.context.returned as { userId?: string } | undefined;
+        const made = ctx.context.returned as { userId?: string; credentialID?: string } | undefined;
         if (!made?.userId) return;
         const user = await ctx.context.internalAdapter.findUserById(made.userId), session = user && await ctx.context.internalAdapter.createSession(user.id);
-        if (user && session) await setSessionCookie(ctx, { session, user });
+        if (!user || !session) return;
+        if (!(await people.keepSession(session.id, String(made.credentialID)))) throw ended();
+        await setSessionCookie(ctx, { session, user });
       }),
     },
   });
