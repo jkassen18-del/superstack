@@ -33,6 +33,17 @@ export function newApi(source: string, id: string, team: Team, visibility: Visib
   return { ...parseSpec(source, id), team: team.id, visibility, author: me };
 }
 
+/** Who may share, change or remove an API: the people who could publish it at its present level. */
+export const managesApi = (api: TeamApi, team: Team) => canEdit(api, team) && canPublish(api.visibility, team);
+
+/** The API after a change of access, or the reason it is refused. The rules are those for a page. */
+export function apiAccess(api: TeamApi, team: Team, { visibility, shares }: Pick<TeamApi, 'visibility' | 'shares'>): TeamApi {
+  if (!managesApi(api, team)) throw new Error(`You cannot change who reads ${api.title}.`);
+  if (!canPublish(visibility, team)) throw new Error('Only a team owner can make an API public.');
+  if (visibility === 'private' && api.visibility !== 'private' && api.author !== me) throw new Error('Only the author can make an API private.');
+  return { ...api, visibility, shares };
+}
+
 function useStore() {
   const [allApis, setApis] = useState<TeamApi[]>(startApis);
   /** Search text while the palette is open. */
@@ -45,6 +56,9 @@ function useStore() {
   /** Unpublished edits to published pages, kept when you leave the editor. */
   const [work, setWork] = useState<Record<string, { title: string; body: string }>>({});
   const timer = useRef(0);
+  /** What is true now, for checks made when an action runs and not when its button was drawn. */
+  const now = useRef({ apis: allApis, teams });
+  now.current = { apis: allApis, teams };
   const notify = useCallback((text: string, undo?: () => void) => {
     window.clearTimeout(timer.current);
     setToast({ text, undo });
@@ -81,16 +95,34 @@ function useStore() {
   }, [notify]);
 
   const addApi = useCallback((source: string, team: Team, visibility: Visibility) => {
-    const api = newApi(source, `import-${Date.now().toString(36)}`, team, visibility);
+    const api = newApi(source, `import-${Date.now().toString(36)}`, now.current.teams.find((t) => t.id === team.id)!, visibility);
     setApis((all) => [...all, api]);
     return api;
   }, []);
-  const changeApi = useCallback((id: string, change: Pick<TeamApi, 'visibility' | 'shares'>) =>
-    setApis((all) => all.map((api) => (api.id === id ? { ...api, ...change } : api))), []);
-  const removeApi = useCallback((api: TeamApi) => {
-    setApis((all) => all.filter((x) => x.id !== api.id));
+  /** Changes and removals check access themselves, whatever the screen shows. They answer whether it was allowed. */
+  const changeApi = useCallback((id: string, change: Pick<TeamApi, 'visibility' | 'shares'>) => {
+    const { apis, teams } = now.current, api = apis.find((x) => x.id === id);
+    if (!api) return false;
+    try {
+      const next = apiAccess(api, teams.find((t) => t.id === api.team)!, change);
+      setApis((all) => all.map((x) => (x.id === id ? next : x)));
+      return true;
+    } catch (e) { notify((e as Error).message); return false; }
+  }, [notify]);
+  const removeApi = useCallback((id: string) => {
+    const allowed = (api: TeamApi) => managesApi(api, now.current.teams.find((t) => t.id === api.team)!);
+    const api = now.current.apis.find((x) => x.id === id);
+    if (!api) return false;
+    if (!allowed(api)) { notify(`You cannot remove ${api.title}.`); return false; }
+    setApis((all) => all.filter((x) => x.id !== id));
     go(`/apis/${api.team}`);
-    notify(`${api.title} removed`, () => { setApis((all) => [...all, api]); notify('API restored'); go(`/reference/${api.id}`); });
+    notify(`${api.title} removed`, () => {
+      if (!allowed(api)) return notify(`You can no longer restore ${api.title}.`);
+      setApis((all) => (all.some((x) => x.id === id) ? all : [...all, api]));
+      notify('API restored');
+      go(`/reference/${id}`);
+    });
+    return true;
   }, [notify]);
 
   return useMemo(() => {

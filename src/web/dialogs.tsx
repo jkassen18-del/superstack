@@ -51,7 +51,7 @@ export function LevelPicker({ value, onChange, team, author, held }: { value: Vi
 export const SharesGo = () => <p className="hint" role="status">Making it private removes everyone it was shared with.</p>;
 
 /** Shares a page or an API. */
-export function ShareDialog({ page, team, unpublished, onSave, onClose }: { page: Pick<Page, 'title' | 'author' | 'visibility' | 'shares'>; team: Team; /** The page has edits that are not published. */ unpublished?: boolean; onSave: (change: { visibility: Visibility; shares: string[] }) => void; onClose: () => void }) {
+export function ShareDialog({ page, team, unpublished, onSave, onClose }: { page: Pick<Page, 'title' | 'author' | 'visibility' | 'shares'>; team: Team; /** The page has edits that are not published. */ unpublished?: boolean; /** Answers `false` when the change was refused, and says why itself. */ onSave: (change: { visibility: Visibility; shares: string[] }) => boolean | void; onClose: () => void }) {
   const { notify } = useApp();
   const [level, setLevel] = useState(page.visibility);
   const [people, setPeople] = useState(page.shares ?? []);
@@ -78,7 +78,7 @@ export function ShareDialog({ page, team, unpublished, onSave, onClose }: { page
       </ul>
       <LevelPicker value={level} team={team} author={page.author} onChange={pick} held={unpublished && page.visibility === 'private'} />
       {level === 'private' && page.visibility !== 'private' && !!held.length && <SharesGo />}
-      <footer><button className="button" onClick={onClose}>Cancel</button><MainButton text="Save sharing" onClick={() => { onSave({ visibility: level, shares: people }); notify('Sharing updated'); onClose(); }} /></footer>
+      <footer><button className="button" onClick={onClose}>Cancel</button><MainButton text="Save sharing" onClick={() => { if (onSave({ visibility: level, shares: people }) !== false) notify('Sharing updated'); onClose(); }} /></footer>
     </Dialog>
   );
 }
@@ -135,14 +135,17 @@ export function TemplateDialog({ initial, onClose }: { initial: string; onClose:
 
 export const Avatar = ({ name }: { name: string }) => <span className="avatar" aria-hidden="true">{name.split(' ').map((w) => w[0]).slice(0, 2).join('')}</span>;
 
-interface Item { key: string; label: string; detail: string; icon: IconName; color?: string; run: () => void }
+/** Most results shown for one search. */
+export const MAX_RESULTS = 50;
+
+interface Item { key: string; label: string; detail: string; /** What an endpoint does, without the name of its team. */ about?: string; icon: IconName; color?: string; run: () => void }
 
 export function Palette({ initial, onClose, onTheme }: { initial: string; onClose: () => void; onTheme: () => void }) {
   const { published, drafts, teams, team, setCreating, apis } = useApp();
   const [query, setQuery] = useState(initial);
   const [at, setAt] = useState(0);
   const list = useRef<HTMLUListElement>(null);
-  const items = useMemo(() => {
+  const found = useMemo(() => {
     const q = query.trim().toLowerCase();
     const jump = (hash: string) => () => go(hash);
     const mine = teams.find((t) => writes(t.role))!;
@@ -168,12 +171,15 @@ export function Palette({ initial, onClose, onTheme }: { initial: string; onClos
       const { name, color } = team(api.team);
       return [
         { key: `api-${api.id}`, label: api.title, detail: `API, ${name}`, icon: 'api', color, run: jump(`/reference/${api.id}`) } as Item,
-        ...api.operations.map((op): Item => ({ key: op.id, label: `${op.method} ${op.path}`, detail: `${op.summary}, ${name}`, icon: 'api', color, run: jump(`/a/${op.id}`) })),
+        ...api.operations.map((op): Item => ({ key: op.id, label: `${op.method} ${op.path}`, detail: `${op.summary}, ${name}`, about: op.summary, icon: 'api', color, run: jump(`/a/${op.id}`) })),
       ];
     });
+    // A team's name finds its APIs, not each of their endpoints.
+    const call = (i: Item) => match(i) || (i.key.startsWith('api-') ? i.detail : i.about ?? '').toLowerCase().includes(q);
     const match = (i: Item) => i.label.toLowerCase().includes(q);
-    return [...sites.filter(match), ...docs.filter((d) => d.rank < 9).sort((a, b) => a.rank - b.rank || b.links - a.links).map((d) => d.item), ...calls.filter((i) => match(i) || i.detail.toLowerCase().includes(q)), ...actions.filter(match)];
+    return [...sites.filter(match), ...docs.filter((d) => d.rank < 9).sort((a, b) => a.rank - b.rank || b.links - a.links).map((d) => d.item), ...calls.filter(call), ...actions.filter(match)];
   }, [query, published, drafts, teams, team, setCreating, apis, onTheme]);
+  const items = found.slice(0, MAX_RESULTS);
   const choose = (item?: Item) => { if (item) { onClose(); item.run(); } };
   useEffect(() => { list.current?.children[at]?.scrollIntoView({ block: 'nearest' }); }, [at]);
   return (
@@ -193,6 +199,7 @@ export function Palette({ initial, onClose, onTheme }: { initial: string; onClos
           </li>
         ))}
       </ul>
+      {found.length > items.length && <p className="hint more" role="status">Showing the first {MAX_RESULTS} of {found.length}. Add a word to narrow the search.</p>}
       {!items.length && <p className="nothing">Nothing matches “{query}”. Try a shorter word.</p>}
     </Dialog>
   );

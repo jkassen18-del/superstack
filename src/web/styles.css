@@ -433,6 +433,7 @@ h1, h2, .site-cards h3, .page-list strong, .crumbs span { overflow-wrap: anywher
 .palette li[aria-selected='true'] { background: var(--hover); }
 .palette li strong { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; max-width: 60%; }
 .palette li small { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette > .more { padding: 10px 16px; }
 .nothing { padding: 28px; text-align: center; color: var(--soft); }
 .toast { position: fixed; z-index: 30; bottom: 24px; left: 50%; max-width: calc(100vw - 32px); padding: 10px 16px; border-radius: 9px; background: var(--ink); color: var(--bg); font-weight: 500; opacity: 0; transform: translate(-50%, 12px); pointer-events: none; transition: .2s var(--ease); }
 .toast[data-show='true'] { opacity: 1; transform: translate(-50%, 0); }
