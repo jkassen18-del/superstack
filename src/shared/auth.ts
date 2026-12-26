@@ -4,7 +4,7 @@ import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/a
 import { setSessionCookie } from 'better-auth/cookies';
 import { betterAuth } from 'better-auth/minimal';
 import type { Db, Value } from './ports';
-import type { Members, Row } from './members';
+import { during, members, type Members, type Row } from './members';
 import { Refusal } from './refusal';
 
 /** What a deployment gives. `origin` is the one address people use, such as https://docs.example.com. */
@@ -103,7 +103,7 @@ function storage(db: Db, savePasskey: (row: Row) => Promise<void>) {
   });
 }
 
-export function signIn(db: Db, people: Members, { origin, secret }: Settings) {
+export function signIn(db: Db, people: Pick<Members, 'active' | 'claimed' | 'destination' | 'finish' | 'keepSession'>, { origin, secret }: Settings) {
   const url = new URL(origin);
   /** How to save each passkey that was checked, by credential: with a claim, or with the session that asked. */
   const saving = new Map<string, (row: Row) => Promise<void>>();
@@ -149,7 +149,7 @@ export function signIn(db: Db, people: Members, { origin, secret }: Settings) {
           if (!claim) {
             const now = await getSessionFromCtx(ctx);
             if (!now || now.user.id !== user.id) throw new APIError('UNAUTHORIZED', { message: 'Sign in first.' });
-            saving.set(credential, (row) => people.addPasskey(now.user.id, now.session.id, row));
+            saving.set(credential, (row) => members(during(db, now.user.id, now.session.id)).addPasskey(now.user.id, row));
             return;
           }
           const to = await people.destination(claim);

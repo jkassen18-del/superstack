@@ -2,8 +2,8 @@ import { Hono, type Context } from 'hono';
 import { secureHeaders } from 'hono/secure-headers';
 import { CLAIM, cookie, FRESH, PATHS, SESSION, signIn, type Settings } from './auth';
 import { content } from './content';
-import { members, type Person } from './members';
-import { pagesApi } from './pages-api';
+import { during, members, reasonFor, type Members, type Person } from './members';
+import { pagesApi, type Reads } from './pages-api';
 import type { Db } from './ports';
 import { Refusal } from './refusal';
 
@@ -15,6 +15,10 @@ export interface Services extends Partial<Settings> {
   /** The network address of the caller, from a header that the caller cannot set. */
   caller?: (request: Request) => string | undefined;
 }
+
+/** What needs no session, or only reads. A change by a signed-in person with one of these is a type error: use `signedIn`. */
+type People = Pick<Members, 'active' | 'attempt' | 'spent' | 'tidy' | 'open' | 'recover' | 'setup' | 'claimed' | 'destination' | 'finish' | 'keepSession' | 'passkeys' | 'codesLeft' | 'invitations'>;
+type Pages = Reads & Pick<ReturnType<typeof content>, 'accounts'>;
 
 const MAX_JSON = 64 * 1024;
 type Input = Record<string, unknown>;
@@ -52,7 +56,11 @@ export function createApp({ db, origin, secret, setup, caller }: Services = {}) 
   // Answers depend on who asks, so nothing may keep them (T9).
   app.use(async (c, next) => { await next(); c.header('Cache-Control', 'no-store'); });
   app.notFound((c) => c.json({ error: 'Not found.' }, 404));
-  app.onError((e, c) => {
+  /** The session that a request started with. */
+  const started = new WeakMap<Context, { account: string; session: string }>();
+  app.onError(async (e, c) => {
+    const by = started.get(c);
+    if (by && e instanceof Refusal) e = await reasonFor(db!, by.account, by.session, e).catch((fault: Error) => fault);
     if (e instanceof Refusal) return c.json({ error: e.message, ...(e.code && { code: e.code }) }, e.status);
     // The cause goes to the log of the server only.
     console.error(e);
@@ -61,7 +69,7 @@ export function createApp({ db, origin, secret, setup, caller }: Services = {}) 
   app.get('/health', (c) => c.json({ status: 'ok' }));
   if (!db || !origin || !secret || secret.length < 32) return app;
 
-  const site = new URL(origin).origin, people = members(db), store = content(db), auth = signIn(db, people, { origin, secret });
+  const site = new URL(origin).origin, people: People = members(db), store: Pages = content(db), auth = signIn(db, people, { origin, secret });
   /** `most` attempts in ten minutes for one network. The secret keeps the stored key from being turned back into an address. */
   const from = (c: Context, kind: string) => `${secret}:${kind}:${network(caller?.(c.req.raw))}`;
   const limit = async (c: Context, kind: string, most: number) => people.attempt(from(c, kind), most, 600);
@@ -75,9 +83,12 @@ export function createApp({ db, origin, secret, setup, caller }: Services = {}) 
   async function signedIn(c: Context, fresh = false) {
     const now = await session(c);
     if (!now) throw new Refusal(401, 'Sign in first.', 'sign-in');
+    started.set(c, { account: now.person.id, session: now.id });
     // A session left open on a shared computer must not be enough to add a way in (T14).
     if (fresh && !now.fresh) throw new Refusal(403, 'Confirm with your passkey first.', 'confirm');
-    return now;
+    // Writes go through these two, which stop when the session ends.
+    const mine = during(db!, now.person.id, now.id);
+    return { ...now, people: members(mine), store: content(mine) };
   }
   async function body(c: Context, most = MAX_JSON): Promise<Input> {
     if (!/^application\/json\b/i.test(c.req.header('content-type') ?? '')) throw new Refusal(422, 'Send JSON.');
@@ -166,28 +177,28 @@ export function createApp({ db, origin, secret, setup, caller }: Services = {}) 
     const { person } = await signedIn(c);
     return c.json({ passkeys: await people.passkeys(person.id), codes: await people.codesLeft(person.id) });
   });
-  app.delete('/account/passkeys/:id', async (c) => { const now = await signedIn(c, true); await people.removePasskey(now.person.id, c.req.param('id'), now.id); return c.json({ ok: true }); });
-  app.post('/account/codes', async (c) => { const now = await signedIn(c, true); return c.json({ codes: await people.renewCodes(now.person.id, now.id) }); });
-  app.post('/account/sessions/end-others', async (c) => { const now = await signedIn(c); return c.json({ ended: await people.endOtherSessions(now.person.id, now.id) }); });
+  app.delete('/account/passkeys/:id', async (c) => { const now = await signedIn(c, true); await now.people.removePasskey(now.person.id, c.req.param('id'), now.id); return c.json({ ok: true }); });
+  app.post('/account/codes', async (c) => { const now = await signedIn(c, true); return c.json({ codes: await now.people.renewCodes(now.person.id) }); });
+  app.post('/account/sessions/end-others', async (c) => { const now = await signedIn(c); return c.json({ ended: await now.people.endOtherSessions(now.person.id, now.id) }); });
 
   app.get('/invitations', async (c) => c.json({ invitations: await people.invitations((await signedIn(c)).person.id) }));
   app.post('/invitations', async (c) => {
     const now = await signedIn(c, true), { email, kind, admin } = await body(c);
-    return c.json(await people.invite(now.person.id, now.id, email, kind as 'member' | 'guest', admin === true), 201);
+    return c.json(await now.people.invite(now.person.id, email, kind as 'member' | 'guest', admin === true), 201);
   });
-  app.delete('/invitations/:id', async (c) => { await people.withdraw((await signedIn(c)).person.id, c.req.param('id')); return c.json({ ok: true }); });
+  app.delete('/invitations/:id', async (c) => { const now = await signedIn(c); await now.people.withdraw(now.person.id, c.req.param('id')); return c.json({ ok: true }); });
   app.get('/accounts', async (c) => c.json({ accounts: await store.accounts((await signedIn(c)).person.id) }));
-  app.post('/accounts/:id/reset', async (c) => { const now = await signedIn(c, true); return c.json(await people.reset(now.person.id, now.id, c.req.param('id')), 201); });
+  app.post('/accounts/:id/reset', async (c) => { const now = await signedIn(c, true); return c.json(await now.people.reset(now.person.id, c.req.param('id')), 201); });
   app.patch('/accounts/:id', async (c) => {
-    const { person } = await signedIn(c, true), { disabled, admin } = await body(c), id = c.req.param('id');
+    const now = await signedIn(c, true), { disabled, admin } = await body(c), id = c.req.param('id');
     if ((typeof disabled === 'boolean') === (typeof admin === 'boolean')) throw new Refusal(422, 'Change one thing at a time.');
-    if (typeof disabled === 'boolean') await store.setDisabled(person.id, id, disabled);
-    else await store.setAdmin(person.id, id, admin as boolean);
+    if (typeof disabled === 'boolean') await now.store.setDisabled(now.person.id, id, disabled);
+    else await now.store.setAdmin(now.person.id, id, admin as boolean);
     return c.json({ ok: true });
   });
   pagesApi(app, store, {
     viewer: async (c) => (await session(c))?.person.id ?? null,
-    member: async (c, fresh) => (await signedIn(c, fresh)).person.id,
+    member: async (c, fresh) => { const now = await signedIn(c, fresh); return { who: now.person.id, store: now.store }; },
     body,
   });
   return app;
