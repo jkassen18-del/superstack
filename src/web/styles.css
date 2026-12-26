@@ -325,7 +325,7 @@ a.endpoint:hover { border-color: var(--edge); }
 .slash strong { font-weight: 500; white-space: nowrap; } .slash small { margin-left: auto; text-align: right; }
 select { min-height: 38px; width: 100%; padding: 0 9px; border: 1px solid var(--edge); border-radius: 7px; background: var(--bg); color: inherit; font: inherit; font-size: 16px; }
 select { appearance: none; padding-right: 30px; text-overflow: ellipsis; background: var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23808080' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.500 4.500 3.500 3.500 3.500-3.500'/%3E%3C/svg%3E") right 10px center no-repeat; }
-@media (forced-colors: active) { select { appearance: auto; } }
+@media (forced-colors: active) { select { appearance: auto; background-image: none; } .sites li a[aria-current]::before { background: Highlight; } }
 .templates ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
 .templates li button { display: grid; width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 10px; text-align: left; }
 .templates li button:hover { border-color: var(--edge); }
@@ -454,6 +454,10 @@ h1, h2, .site-cards h3, .page-list strong, .crumbs span { overflow-wrap: anywher
   .rail { grid-column: 1; position: static; max-width: 700px; width: 100%; justify-self: center; margin-top: 48px; padding-top: 24px; border-top: 1px solid var(--line); }
   .split { grid-template-columns: minmax(0, 1fr); }
 }
+@media (max-width: 1000px) {
+  .hero header { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .hero h1 { grid-row: auto; }
+}
 @media (max-width: 1240px) {
   .api { grid-template-columns: 230px minmax(0, 1fr); align-content: start; }
   .api > aside { grid-row: 1 / 3; }
@@ -481,8 +485,6 @@ h1, h2, .site-cards h3, .page-list strong, .crumbs span { overflow-wrap: anywher
   .scrim { position: fixed; z-index: 15; inset: 52px 0 0; background: rgb(0 0 0 / .32); }
   .home, .site, .narrow { padding-inline: 18px; }
   .hero { padding-top: 28px; height: 560px; margin-bottom: 28px; }
-  .hero header { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-  .hero h1 { grid-row: auto; }
   .site-banner { margin-inline: -18px; height: 220px; }
   .site-banner .graph { inset: 0 0 50% 24%; }
   .site-banner > div:last-child { padding: 18px; }
