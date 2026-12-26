@@ -40,26 +40,32 @@ export interface Claim { id: string; name: string; email: string }
 export type Row = Record<string, string | number | null>;
 export interface Passkey { id: string; name: string | null; created: string | null; backed_up: number }
 
+const signedOut = () => new Refusal(401, 'Sign in first.', 'sign-in');
+/** The condition that a session is gone, has expired or belongs to a disabled account. */
+const gone = (account: string, session: string): Required<Statement> => ({
+  sql: 'NOT EXISTS (SELECT 1 FROM sessions s JOIN accounts x ON x.id = s.account WHERE s.id = ? AND s.account = ? AND s.expires > ? AND x.disabled = 0)',
+  params: [session, account, new Date().toISOString()],
+});
+/** The answer to a request that failed with `reason`. Once its session has ended, the reason itself could tell something. */
+export async function reasonFor<T>(db: Db, account: string, session: string, reason: T): Promise<T | Refusal> {
+  const { sql, params } = gone(account, session);
+  return (await db.query(`SELECT 1 WHERE ${sql}`, params)).length ? signedOut() : reason;
+}
+
 /**
  * The database for the writes of one session. A request can wait for its body long after its session was checked, and a reset
  * may happen meanwhile. So every transaction starts by looking for the session: without it, the first statement breaks a
  * NOT NULL rule, which undoes the whole transaction.
  */
 export function during(db: Db, account: string, session: string): Db {
-  const ended = () => ({
-    sql: 'NOT EXISTS (SELECT 1 FROM sessions s JOIN accounts x ON x.id = s.account WHERE s.id = ? AND s.account = ? AND s.expires > ? AND x.disabled = 0)',
-    params: [session, account, new Date().toISOString()],
-  });
   return {
     query: (sql, params) => db.query(sql, params),
     async batch(statements) {
-      const { sql, params } = ended();
+      const { sql, params } = gone(account, session);
       try {
         return (await db.batch([{ sql: `INSERT INTO notices (account, entry) SELECT NULL, NULL WHERE ${sql}`, params }, ...statements])).slice(1);
       } catch (e) {
-        const now = ended();
-        if ((await db.query(`SELECT 1 WHERE ${now.sql}`, now.params)).length) throw new Refusal(401, 'Sign in first.', 'sign-in');
-        throw e;
+        throw await reasonFor(db, account, session, e);
       }
     },
   };

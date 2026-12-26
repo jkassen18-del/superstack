@@ -24,7 +24,8 @@ Auth is open source with two-factor, passkey and SSO plugins.
   change that a signed-in person makes, of content, roles, accounts or sign-in,
   first looks for their session in the same transaction, and is undone without
   it. A new session stays only while its passkey exists. So a request that is
-  still running when a reset finishes changes nothing. What was changed before
+  still running when a reset finishes changes nothing, and its only answer is
+  that the person must sign in. What was changed before
   the reset stays, such as another admin: check the audit log after resetting an
   admin who may have been taken over.
 - **Allow-list.** Five Better Auth addresses can be reached. All others answer

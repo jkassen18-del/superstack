@@ -8,7 +8,7 @@ type Store = ReturnType<typeof content>;
 interface Request { /** Who asks: `null` for a visitor. */ viewer: (c: Context) => Promise<ViewerId>; /** The same, but refuses a visitor. Every write uses its `store`, which stops when the session ends. */ member: (c: Context, fresh?: boolean) => Promise<{ who: string; store: Store }>; body: (c: Context, most?: number) => Promise<Input> }
 
 /** Visitors read too, so reading needs no session. Writing with this one is a type error. */
-type Reads = Pick<Store, 'pages' | 'page' | 'draft' | 'history' | 'revision' | 'shares' | 'teams' | 'members'>;
+export type Reads = Pick<Store, 'pages' | 'page' | 'draft' | 'history' | 'revision' | 'shares' | 'teams' | 'members'>;
 
 /** A page of 400,000 characters, written as JSON with room for escapes. */
 const MAX_PAGE = 2_500_000;

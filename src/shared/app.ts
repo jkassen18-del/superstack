@@ -2,8 +2,8 @@ import { Hono, type Context } from 'hono';
 import { secureHeaders } from 'hono/secure-headers';
 import { CLAIM, cookie, FRESH, PATHS, SESSION, signIn, type Settings } from './auth';
 import { content } from './content';
-import { during, members, type Person } from './members';
-import { pagesApi } from './pages-api';
+import { during, members, reasonFor, type Members, type Person } from './members';
+import { pagesApi, type Reads } from './pages-api';
 import type { Db } from './ports';
 import { Refusal } from './refusal';
 
@@ -15,6 +15,10 @@ export interface Services extends Partial<Settings> {
   /** The network address of the caller, from a header that the caller cannot set. */
   caller?: (request: Request) => string | undefined;
 }
+
+/** What needs no session, or only reads. A change by a signed-in person with one of these is a type error: use `signedIn`. */
+type People = Pick<Members, 'active' | 'attempt' | 'spent' | 'tidy' | 'open' | 'recover' | 'setup' | 'claimed' | 'destination' | 'finish' | 'keepSession' | 'passkeys' | 'codesLeft' | 'invitations'>;
+type Pages = Reads & Pick<ReturnType<typeof content>, 'accounts'>;
 
 const MAX_JSON = 64 * 1024;
 type Input = Record<string, unknown>;
@@ -52,7 +56,11 @@ export function createApp({ db, origin, secret, setup, caller }: Services = {}) 
   // Answers depend on who asks, so nothing may keep them (T9).
   app.use(async (c, next) => { await next(); c.header('Cache-Control', 'no-store'); });
   app.notFound((c) => c.json({ error: 'Not found.' }, 404));
-  app.onError((e, c) => {
+  /** The session that a request started with. */
+  const started = new WeakMap<Context, { account: string; session: string }>();
+  app.onError(async (e, c) => {
+    const by = started.get(c);
+    if (by && e instanceof Refusal) e = await reasonFor(db!, by.account, by.session, e).catch((fault: Error) => fault);
     if (e instanceof Refusal) return c.json({ error: e.message, ...(e.code && { code: e.code }) }, e.status);
     // The cause goes to the log of the server only.
     console.error(e);
@@ -61,7 +69,7 @@ export function createApp({ db, origin, secret, setup, caller }: Services = {}) 
   app.get('/health', (c) => c.json({ status: 'ok' }));
   if (!db || !origin || !secret || secret.length < 32) return app;
 
-  const site = new URL(origin).origin, people = members(db), store = content(db), auth = signIn(db, people, { origin, secret });
+  const site = new URL(origin).origin, people: People = members(db), store: Pages = content(db), auth = signIn(db, people, { origin, secret });
   /** `most` attempts in ten minutes for one network. The secret keeps the stored key from being turned back into an address. */
   const from = (c: Context, kind: string) => `${secret}:${kind}:${network(caller?.(c.req.raw))}`;
   const limit = async (c: Context, kind: string, most: number) => people.attempt(from(c, kind), most, 600);
@@ -75,6 +83,7 @@ export function createApp({ db, origin, secret, setup, caller }: Services = {}) 
   async function signedIn(c: Context, fresh = false) {
     const now = await session(c);
     if (!now) throw new Refusal(401, 'Sign in first.', 'sign-in');
+    started.set(c, { account: now.person.id, session: now.id });
     // A session left open on a shared computer must not be enough to add a way in (T14).
     if (fresh && !now.fresh) throw new Refusal(403, 'Confirm with your passkey first.', 'confirm');
     // Writes go through these two, which stop when the session ends.

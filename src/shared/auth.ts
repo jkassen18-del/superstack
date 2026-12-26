@@ -103,7 +103,7 @@ function storage(db: Db, savePasskey: (row: Row) => Promise<void>) {
   });
 }
 
-export function signIn(db: Db, people: Members, { origin, secret }: Settings) {
+export function signIn(db: Db, people: Pick<Members, 'active' | 'claimed' | 'destination' | 'finish' | 'keepSession'>, { origin, secret }: Settings) {
   const url = new URL(origin);
   /** How to save each passkey that was checked, by credential: with a claim, or with the session that asked. */
   const saving = new Map<string, (row: Row) => Promise<void>>();

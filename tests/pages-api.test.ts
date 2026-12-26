@@ -146,11 +146,11 @@ describe('page API', () => {
       'DELETE /pages/:id': ['olu', `/pages/${gone}`], 'POST /pages/:id/transfer': ['olu', `/pages/${left}/transfer`, { to: 'olu' }],
       'POST /teams': ['ana', '/teams', { id: 'new', name: 'New', color: '#1f5eff' }], 'PATCH /teams/:id': ['olu', '/teams/eng', { name: 'New' }],
       'PUT /teams/:id/members/:person': ['ana', '/teams/eng/members/mia', { role: 'owner' }], 'DELETE /teams/:id/members/:person': ['olu', '/teams/eng/members/vic'],
-      'PUT /accounts/:id/kind': ['ana', '/accounts/mia/kind', { kind: 'guest' }], 'PATCH /accounts/:id': ['ana', '/accounts/mia', { admin: true }], 'POST /accounts/:id/reset': ['ana', '/accounts/mia/reset'],
+      'PUT /accounts/:id/kind': ['ana', '/accounts/mia/kind', { kind: 'guest' }], 'PATCH /accounts/:id': ['ana', '/accounts/mia', { admin: true }], 'PATCH /accounts/:id disabled': ['ana', '/accounts/mia', { disabled: true }], 'POST /accounts/:id/reset': ['ana', '/accounts/mia/reset'],
       'POST /invitations': ['ana', '/invitations', { email: 'x@example.com', kind: 'member' }], 'DELETE /invitations/:id': ['ana', `/invitations/${invitation}`],
       'DELETE /account/passkeys/:id': ['ana', '/account/passkeys/key1'], 'POST /account/codes': ['ana', '/account/codes'], 'POST /account/sessions/end-others': ['ana', '/account/sessions/end-others'],
     };
-    expect(Object.keys(allowed).sort()).toEqual(WRITES.map(([m, p]) => `${m} ${p}`).sort());
+    expect([...new Set(Object.keys(allowed).map((x) => x.split(' ', 2).join(' ')))].sort()).toEqual(WRITES.map(([m, p]) => `${m} ${p}`).sort());
     const batch = db.batch, sessions = await db.query<Record<string, string | null>>('SELECT * FROM sessions');
     const put = (row: Record<string, string | null>) => batch([{ sql: `INSERT OR IGNORE INTO sessions (${Object.keys(row).join(', ')}) VALUES (${Object.keys(row).map(() => '?').join(', ')})`, params: Object.values(row) }]);
     for (const [address, [who, path, body]] of Object.entries(allowed)) {
@@ -166,6 +166,31 @@ describe('page API', () => {
       expect([address, (await db.query('SELECT id FROM sessions')).length]).toEqual([address, PEOPLE.length - 1]);
       await put(sessions.find((x) => x.id === who)!);
     }
+  });
+
+  it('gives a request of an ended session no reason but that, on every address', async () => {
+    const id = await page('team'), batch = db.batch, query = db.query, end = (who: Who) => batch([{ sql: 'DELETE FROM sessions WHERE id = ?', params: [who] }]);
+    const sessions = await query<Record<string, string | null>>('SELECT * FROM sessions');
+    for (const [method, path] of WRITES) for (const who of ['ana', 'mia', 'gus'] as const) for (const body of [undefined, {}, { team: 'none', title: 'T', id: 'eng', name: 'N', color: '#1f5eff', kind: 'guest', email: 'olu@example.com', admin: true, role: 'viewer', level: 'view', visibility: 'team', version: 99, to: 'nobody' }]) {
+      // The session ends right after the check at the start of the request.
+      let ended = false;
+      db.query = async <T>(sql: string, params?: Parameters<typeof query>[1]) => { const rows = await query<T>(sql, params); if (!ended && /SELECT id, name, email, kind, admin FROM accounts/.test(sql)) { ended = true; await end(who); } return rows; };
+      const late = await call(who, method, path.replace(':id', path.startsWith('/pages') ? id : 'nobody').replace(':person', 'nobody'), body);
+      db.query = query;
+      expect([method, path, who, ended, late.status, late.body.code]).toEqual([method, path, who, true, 401, 'sign-in']);
+      const row = sessions.find((x) => x.id === who)!;
+      await batch([{ sql: `INSERT INTO sessions (${Object.keys(row).join(', ')}) VALUES (${Object.keys(row).map(() => '?').join(', ')})`, params: Object.values(row) }]);
+    }
+  });
+
+  it('gives no reason when it cannot look for the session', async () => {
+    const query = db.query, log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect((await call('mia', 'POST', '/pages/nobody/trash')).status).toBe(404);
+    db.query = async (sql, params) => { if (sql.startsWith('SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM sessions')) throw new Error('fault'); return query(sql, params); };
+    const late = await call('mia', 'POST', '/pages/nobody/trash');
+    db.query = query;
+    expect([late.status, late.text]).toEqual([500, '{"error":"Something went wrong. Try again."}']);
+    log.mockRestore();
   });
 
   it('asks for a recent sign-in before a page or a team gets a new owner', async () => {
