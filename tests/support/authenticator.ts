@@ -28,6 +28,8 @@ export async function device(origin: string, verified = true) {
   const base = { id: b64(id), rawId: b64(id), type: 'public-key', clientExtensionResults: {}, authenticatorAttachment: 'platform' };
   return {
     id: b64(id),
+    get verified() { return verified; },
+    set verified(on: boolean) { verified = on; },
     register(challenge: string, from = origin) {
       const key = cbor(new Map<unknown, unknown>([[1, 2], [3, -7], [-1, 1], [-2, new Uint8Array(Buffer.from(jwk.x!, 'base64url'))], [-3, new Uint8Array(Buffer.from(jwk.y!, 'base64url'))]]));
       const data = join(rp, new Uint8Array([0x41 | (verified ? 4 : 0)]), count(), new Uint8Array(16), new Uint8Array([0, id.length]), id, key);

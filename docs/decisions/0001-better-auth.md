@@ -17,15 +17,21 @@ Auth is open source with two-factor, passkey and SSO plugins.
   setup secret of the site and can be made only while there is no account.
 - **Recovery.** Eight single-use codes, or a reset link from an admin that lasts
   one day. Both only allow registering a new passkey. That removes the old
-  passkeys, ends every session and leaves an audit entry and a notice.
+  passkeys, ends every session and every other code and open link, and leaves an
+  audit entry and a notice. The person then makes new codes. Disabling an account
+  ends its codes and links too.
 - **Allow-list.** Five Better Auth addresses can be reached. All others answer
   404, so an upgrade cannot open a new way in.
 - **Our own storage adapter.** The account, its passkey and the used invitation
   are written in one transaction. The adapter refuses to create an account.
 - **Sessions** are rows in the database. They end after seven days without use,
   and at once when an account is disabled. Adding a passkey, making codes,
-  inviting people and changing accounts need a sign-in from the last ten minutes.
+  inviting people, changing accounts, appointing a team owner and transferring a
+  page need a sign-in from the last ten minutes. Removing a passkey ends the
+  other sessions.
 - **Limits** count attempts for each network in the database, under a keyed hash.
+  For sign-in only failures count: 60 in ten minutes. Passkey options have their
+  own limit of 200 and are refused to other sites. Signing out has no limit.
 
 ## Measured
 

@@ -31,6 +31,8 @@ function person(text: unknown) {
 /** The same words for every cause, so the answer does not say which part was wrong (T12, T15). */
 const ended = () => new Refusal(404, 'This link or code does not work with that email address, or it has ended.');
 
+const tooMany = () => new Refusal(429, 'Too many attempts. Wait a few minutes and try again.');
+
 export interface Invitation { id: string; email: string; kind: 'member' | 'guest'; admin: number; reset: number; created: string; expires: string }
 export interface Person { id: string; name: string; email: string | null; kind: 'member' | 'guest'; admin: number }
 export interface Claim { id: string; name: string; email: string }
@@ -169,7 +171,8 @@ export function members(db: Db, clock = () => Date.now(), newId = () => crypto.r
 
     /**
      * Uses up the invitation and saves the checked passkey. A new account appears here, and an existing one loses its old
-     * passkeys and sessions. It is one transaction, so nobody ends up with an account and no way in.
+     * passkeys and sessions, and every other code, link and claim: any of them may be in the wrong hands (T11). It is one
+     * transaction, so nobody ends up with an account and no way in.
      */
     async finish(claim: string, invitation: string, account: string, passkey: Row): Promise<void> {
       const hashed = await hash(claim), stamp = newId(), entry = newId(), now = time();
@@ -184,7 +187,8 @@ export function members(db: Db, clock = () => Date.now(), newId = () => crypto.r
           params: [now, stamp, invitation, hashed, now, account],
         },
         { sql: `INSERT INTO accounts (id, name, kind, admin, email, email_verified, created, updated) SELECT ?, i.name, i.kind, i.admin, i.email, 0, ?, ? ${from} AND i.account IS NULL`, params: [account, now, now, invitation, stamp] },
-        ...['passkeys', 'sessions'].map((table) => ({ sql: `DELETE FROM ${table} WHERE account = ? AND ${mine.sql}`, params: [account, ...mine.params] })),
+        ...['passkeys', 'sessions', 'codes'].map((table) => ({ sql: `DELETE FROM ${table} WHERE account = ? AND ${mine.sql}`, params: [account, ...mine.params] })),
+        { sql: `DELETE FROM invitations WHERE account = ? AND used IS NULL AND ${mine.sql}`, params: [account, ...mine.params] },
         save(account, passkey, mine),
         { sql: `INSERT INTO audit (id, at, actor, action, subject) SELECT ?, ?, ?, CASE WHEN i.account IS NULL THEN 'account.join' ELSE 'account.passkeys' END, ? ${from}`, params: [entry, now, account, account, invitation, stamp] },
         { sql: `INSERT INTO notices (account, entry) SELECT i.actor, ? ${from} AND EXISTS (SELECT 1 FROM accounts x WHERE x.id = i.actor)`, params: [entry, invitation, stamp] },
@@ -203,10 +207,16 @@ export function members(db: Db, clock = () => Date.now(), newId = () => crypto.r
       return db.query('SELECT id, name, created, backed_up FROM passkeys WHERE account = ? ORDER BY created, id', [viewer]);
     },
 
-    /** The last passkey stays, because removing it would lock the person out. */
-    async removePasskey(viewer: ViewerId, id: string): Promise<void> {
+    /**
+     * The last passkey stays, because removing it would lock the person out. Every session but `current` ends: a passkey
+     * is often removed because its device was lost.
+     */
+    async removePasskey(viewer: ViewerId, id: string, current: string): Promise<void> {
       const other = { sql: 'EXISTS (SELECT 1 FROM passkeys p WHERE p.id = ? AND p.account = ?) AND EXISTS (SELECT 1 FROM passkeys o WHERE o.account = ? AND o.id <> ?)', params: [id, viewer, viewer, id] };
-      if (await act(viewer ?? '', { action: 'passkey.remove', subject: viewer ?? '' }, other, (mark) => [{ sql: `DELETE FROM passkeys WHERE id = ? AND ${mark.sql}`, params: [id, ...mark.params] }])) return;
+      if (await act(viewer ?? '', { action: 'passkey.remove', subject: viewer ?? '' }, other, (mark) => [
+        { sql: `DELETE FROM passkeys WHERE id = ? AND ${mark.sql}`, params: [id, ...mark.params] },
+        { sql: `DELETE FROM sessions WHERE account = ? AND id <> ? AND ${mark.sql}`, params: [viewer, current, ...mark.params] },
+      ])) return;
       if ((await db.query('SELECT 1 FROM passkeys WHERE id = ? AND account = ?', [id, viewer])).length) throw new Refusal(422, 'Add another passkey before you remove the last one.');
       throw new Refusal(404, 'Not found.');
     },
@@ -241,7 +251,11 @@ export function members(db: Db, clock = () => Date.now(), newId = () => crypto.r
         `INSERT INTO attempts (key, count, resets) VALUES (?, 1, ?) ON CONFLICT (key) DO UPDATE SET count = CASE WHEN attempts.resets <= ? THEN 1 ELSE attempts.count + 1 END, resets = CASE WHEN attempts.resets <= ? THEN excluded.resets ELSE attempts.resets END RETURNING count`,
         [await hash(key), time(seconds * 1000), now, now],
       );
-      if (row.count > most) throw new Refusal(429, 'Too many attempts. Wait a few minutes and try again.');
+      if (row.count > most) throw tooMany();
+    },
+    /** Refuses when `most` attempts were counted, without counting this one. */
+    async spent(key: string, most: number): Promise<void> {
+      if ((await db.query('SELECT 1 FROM attempts WHERE key = ? AND count >= ? AND resets > ?', [await hash(key), most, time()])).length) throw tooMany();
     },
     /** Removes what has expired. Runs after a sign-in, so no timer is needed. */
     async tidy(): Promise<void> {

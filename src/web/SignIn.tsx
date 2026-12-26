@@ -106,14 +106,14 @@ export function SignIn() {
 
   if (me.person && !token) return frame('Your account', <>
     <p>Signed in as {me.person.name} ({me.person.email}).</p>
-    <section><h2>Passkeys</h2>
+    <section><h2>Passkeys</h2>{(account?.passkeys.length ?? 0) > 1 && <p>Removing one signs you out everywhere else.</p>}
       <ul>{account?.passkeys.map((key, i) => <li key={key.id}><span>{key.name ?? `Passkey ${i + 1}`}<small>{key.created ? `Added ${new Date(key.created).toLocaleDateString()}. ` : ''}{key.backed_up ? 'Synced between your devices' : 'On one device only'}</small></span>
         {account.passkeys.length > 1 && <button className="text-button" disabled={busy} aria-label={`Remove ${key.name ?? `passkey ${i + 1}`}`} onClick={() => void run(() => confirmed(() => ask('DELETE', `/account/passkeys/${key.id}`)))}>Remove</button>}</li>)}</ul>
       <button className="button" disabled={busy} onClick={() => void run(() => confirmed(register))}>Add a passkey</button>
     </section>
     <section><h2>Recovery codes</h2>
       {codes ? <><p>Keep these somewhere safe. They are shown only now. Each one works once.</p><ul className="codes">{codes.map((x) => <li key={x}><code>{x}</code></li>)}</ul></>
-        : <p>{account?.codes ? `You have ${account.codes} left. New codes replace them.` : 'You have none. Without them, only an admin can help when you lose your passkeys.'}</p>}
+        : <p>{account?.codes ? `You have ${account.codes} left. New codes replace them.` : 'You have none. Make new ones now: without them, only an admin can help when you lose your passkeys.'}</p>}
       <button className="button" disabled={busy} onClick={() => void run(() => confirmed(async () => setCodes((await ask<{ codes: string[] }>('POST', '/account/codes')).codes)))}>Make new codes</button>
     </section>
     <section><h2>Sessions</h2>
@@ -128,7 +128,7 @@ export function SignIn() {
       <Field label="Email" name="email" type="email" autoComplete="email" required /><Field label="Name" name="name" autoComplete="name" hint="Leave empty if you already have an account." />{make('Continue')}
     </form></>);
   if (step === 'recover') return frame('Use a recovery code', <>
-    <p>You then make a new passkey. Your old passkeys stop working, and every session ends.</p>
+    <p>You then make a new passkey. Your old passkeys and your other codes stop working, and every session ends.</p>
     <form onSubmit={submit('/recover')}>
       <Field label="Email" name="email" type="email" autoComplete="email" required /><Field label="Recovery code" name="code" autoComplete="off" required />{make('Continue')}
     </form><button className="text-button" onClick={() => go('sign-in')}>Back to sign in</button></>);

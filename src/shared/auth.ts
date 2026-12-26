@@ -69,6 +69,8 @@ function storage(db: Db, savePasskey: (row: Row) => Promise<void>) {
         return (await db.query<never>(`SELECT * FROM ${name(model)}${w.sql} LIMIT 1`, w.params))[0] ?? null;
       },
       async findMany({ model, where, limit, sortBy, offset }) {
+        // Signing out asks for accounts at other sign-in providers. There are none, and no table for them.
+        if (model === 'account') return [];
         const w = filter(where as Where[]), order = sortBy ? ` ORDER BY ${name(getFieldName({ model, field: sortBy.field }))} ${sortBy.direction === 'desc' ? 'DESC' : 'ASC'}` : '';
         return db.query<never>(`SELECT * FROM ${name(model)}${w.sql}${order} LIMIT ? OFFSET ?`, [...w.params, limit ?? 100, offset ?? 0]);
       },
