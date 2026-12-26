@@ -31,6 +31,7 @@ function person(text: unknown) {
 /** The same words for every cause, so the answer does not say which part was wrong (T12, T15). */
 const ended = () => new Refusal(404, 'This link or code does not work with that email address, or it has ended.');
 
+const signedOut = () => new Refusal(401, 'Sign in first.', 'sign-in');
 const tooMany = () => new Refusal(429, 'Too many attempts. Wait a few minutes and try again.');
 
 export interface Invitation { id: string; email: string; kind: 'member' | 'guest'; admin: number; reset: number; created: string; expires: string }
@@ -61,6 +62,18 @@ export function members(db: Db, clock = () => Date.now(), newId = () => crypto.r
   const free = (address: string): Required<Statement> => ({ sql: 'NOT EXISTS (SELECT 1 FROM accounts e WHERE e.email = ?)', params: [address] });
   const none: Statement = { sql: 'NOT EXISTS (SELECT 1 FROM accounts)' };
   const everyAdmin = (but: string): Required<Statement> => ({ sql: 'SELECT a.id FROM accounts a WHERE a.admin = 1 AND a.id <> ?', params: [but] });
+
+  /**
+   * The session that asked is still there. A reset may finish after the request was checked, and it ends every session, so a
+   * write that looks for the session cannot leave a way in behind.
+   */
+  const open = (account: ViewerId, session: string): Required<Statement> => ({
+    sql: 'EXISTS (SELECT 1 FROM sessions s JOIN accounts x ON x.id = s.account WHERE s.id = ? AND s.account = ? AND x.disabled = 0)', params: [session, account],
+  });
+  const stillOpen = async (account: ViewerId, session: string) => {
+    const { sql, params } = open(account, session);
+    return (await db.query(`SELECT 1 WHERE ${sql}`, params)).length > 0;
+  };
 
   const PASSKEY = ['id', 'name', 'public_key', 'credential', 'counter', 'device_type', 'backed_up', 'transports', 'aaguid', 'created'] as const;
   const save = (account: string, row: Row, when: Required<Statement>): Statement => ({
@@ -198,9 +211,20 @@ export function members(db: Db, clock = () => Date.now(), newId = () => crypto.r
     },
 
     /** One more passkey for someone who is signed in. They get a notice, in case it was not them. */
-    async addPasskey(account: string, passkey: Row): Promise<void> {
-      const room = { sql: 'EXISTS (SELECT 1 FROM accounts x WHERE x.id = ? AND x.disabled = 0) AND (SELECT COUNT(*) FROM passkeys p WHERE p.account = ?) < ?', params: [account, account, KEYS] };
-      if (!(await act(account, { action: 'passkey.add', subject: account, tell: { sql: 'SELECT ? AS id', params: [account] } }, room, (mark) => [save(account, passkey, mark)]))) throw new Refusal(422, `An account can have ${KEYS} passkeys.`);
+    async addPasskey(account: string, session: string, passkey: Row): Promise<void> {
+      const room = { sql: '(SELECT COUNT(*) FROM passkeys p WHERE p.account = ?) < ?', params: [account, KEYS] };
+      if (await act(account, { action: 'passkey.add', subject: account, tell: { sql: 'SELECT ? AS id', params: [account] } }, all(open(account, session), room), (mark) => [save(account, passkey, mark)])) return;
+      if (!(await stillOpen(account, session))) throw signedOut();
+      throw new Refusal(422, `An account can have ${KEYS} passkeys.`);
+    },
+
+    /** Whether a new session may stay. It ends here when its passkey was replaced or its account disabled meanwhile. */
+    async keepSession(session: string, credential: string): Promise<boolean> {
+      const [ended] = await db.batch([{
+        sql: 'DELETE FROM sessions WHERE id = ? AND NOT EXISTS (SELECT 1 FROM passkeys p JOIN accounts x ON x.id = p.account WHERE p.credential = ? AND p.account = sessions.account AND x.disabled = 0)',
+        params: [session, credential],
+      }]);
+      return !ended;
     },
 
     async passkeys(viewer: ViewerId): Promise<Passkey[]> {
@@ -222,14 +246,13 @@ export function members(db: Db, clock = () => Date.now(), newId = () => crypto.r
     },
 
     /** New recovery codes. The old ones stop working. They are shown once: only their hashes are kept. */
-    async renewCodes(viewer: ViewerId): Promise<string[]> {
+    async renewCodes(viewer: ViewerId, session: string): Promise<string[]> {
       const made = Array.from({ length: CODES }, code), hashes = await Promise.all(made.map((x) => hash(plainCode(x))));
-      const active = { sql: 'EXISTS (SELECT 1 FROM accounts x WHERE x.id = ? AND x.disabled = 0)', params: [viewer] };
-      const done = await act(viewer ?? '', { action: 'account.codes', subject: viewer ?? '' }, active, (mark) => [
+      const done = await act(viewer ?? '', { action: 'account.codes', subject: viewer ?? '' }, open(viewer, session), (mark) => [
         { sql: `DELETE FROM codes WHERE account = ? AND ${mark.sql}`, params: [viewer, ...mark.params] },
         ...hashes.map((h) => ({ sql: `INSERT INTO codes (hash, account) SELECT ?, ? WHERE ${mark.sql}`, params: [h, viewer, ...mark.params] })),
       ]);
-      if (!done) throw new Refusal(404, 'Not found.');
+      if (!done) throw signedOut();
       return made;
     },
     async codesLeft(viewer: ViewerId): Promise<number> {

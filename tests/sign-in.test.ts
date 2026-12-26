@@ -295,6 +295,68 @@ describe('after the passkeys are replaced', () => {
   });
 });
 
+describe('a request that runs while the passkeys are replaced', () => {
+  /** Runs `first` just before the first write that contains `text`, when every check before that write has passed. */
+  function before(text: string, first: () => Promise<unknown>) {
+    const batch = db.batch;
+    db.batch = async (all) => {
+      if (all.some(({ sql }) => sql.includes(text))) { db.batch = batch; await first(); }
+      return batch(all);
+    };
+  }
+  async function start() {
+    const { b: admin } = await firstAdmin(), ben = await joined(admin), { body } = await admin.send('POST', `/accounts/${ben.id}/reset`), owner = browser('192.0.2.130'), key = await device(ORIGIN);
+    await owner.send('POST', '/join', { token: body.token, email: 'ben@example.com' });
+    return { admin, ben, owner, key, reset: async () => expect((await owner.register(key)).status).toBe(200) };
+  }
+  const count = async (table: string, account: string) => (await db.query(`SELECT 1 FROM ${table} WHERE account = ?`, [account])).length;
+
+  it('makes no recovery codes', async () => {
+    const { ben, reset } = await start();
+    before('INSERT INTO codes', reset);
+    expect((await ben.b.send('POST', '/account/codes')).status).toBe(401);
+    expect(await count('codes', ben.id)).toBe(0);
+  });
+
+  it('adds no passkey', async () => {
+    const { ben, key, reset } = await start(), extra = await device(ORIGIN);
+    before('INSERT INTO passkeys', reset);
+    expect((await ben.b.register(extra)).status).toBe(401);
+    expect(await db.query('SELECT credential FROM passkeys WHERE account = ?', [ben.id])).toEqual([{ credential: key.id }]);
+  });
+
+  it('starts no session with an old passkey', async () => {
+    const { ben, owner, reset } = await start(), thief = browser('192.0.2.131');
+    before('INSERT INTO sessions', reset);
+    expect((await thief.signIn(ben.key)).status).toBe(401);
+    expect(await thief.me()).toBeNull();
+    expect(await count('sessions', ben.id)).toBe(1);
+    expect((await owner.me()).id).toBe(ben.id);
+  });
+
+  it('starts no session with a new passkey that was replaced again', async () => {
+    const { admin, ben, owner, key } = await start(), next = browser('192.0.2.132'), last = await device(ORIGIN);
+    before('INSERT INTO sessions', async () => {
+      const { body } = await admin.send('POST', `/accounts/${ben.id}/reset`);
+      await next.send('POST', '/join', { token: body.token, email: 'ben@example.com' });
+      expect((await next.register(last)).status).toBe(200);
+    });
+    expect((await owner.register(key)).status).toBe(401);
+    expect(await owner.me()).toBeNull();
+    expect((await next.me()).id).toBe(ben.id);
+    expect(await count('sessions', ben.id)).toBe(1);
+  });
+
+  it('leaves no session behind when the account is disabled in between', async () => {
+    const { admin, ben } = await start(), late = browser('192.0.2.133');
+    before('INSERT INTO sessions', () => admin.send('PATCH', `/accounts/${ben.id}`, { disabled: true }));
+    expect((await late.signIn(ben.key)).status).toBe(401);
+    await admin.send('PATCH', `/accounts/${ben.id}`, { disabled: false });
+    expect(await late.me()).toBeNull();
+    expect(await count('sessions', ben.id)).toBe(0);
+  });
+});
+
 describe('sessions', () => {
   it('end elsewhere when a passkey is removed', async () => {
     const { b, key } = await firstAdmin(), second = await device(ORIGIN), other = browser('192.0.2.125');
@@ -421,6 +483,13 @@ describe('requests', () => {
     for (let i = 0; i < 135; i++) await noisy.send('GET', '/auth/passkey/generate-authenticate-options');
     expect((await noisy.send('GET', '/auth/passkey/generate-authenticate-options')).status).toBe(429);
     expect((await b.send('POST', '/auth/sign-out', {})).status).toBe(200);
+    expect(await b.me()).toBeNull();
+  });
+
+  it('signs out whatever content type the request has', async () => {
+    const { b } = await firstAdmin(), cookies = new Map(b.jar);
+    expect((await b.send('POST', '/auth/sign-out', undefined, { 'content-type': 'text/plain' })).status).toBe(200);
+    for (const [k, v] of cookies) b.jar.set(k, v);
     expect(await b.me()).toBeNull();
   });
 
