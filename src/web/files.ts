@@ -12,7 +12,7 @@ export function files(): File[] {
   const team = (id: string) => teams.find((t) => t.id === id)!, readable = pages.filter((x) => canRead(x, team(x.team).role)), apis = startApis.filter((x) => canRead(x, team(x.team).role));
   return [
     { path: '/', title: TAGLINE, about: 'Give every team its own site, link their pages together and see who can read each one. A documentation and knowledge platform.', index: true },
-    plain('/home', 'Home'), plain('/graph', 'Graph'), plain('/drafts', 'Drafts'),
+    plain('/home', 'Home'), plain('/graph', 'Graph'), plain('/drafts', 'Drafts'), plain('/sign-in', 'Sign in'),
     ...teams.map((t) => plain(`/d/${t.id}`, t.name)),
     ...readable.map((x) => ({ ...plain(`/p/${x.id}`, x.title), ...(x.team === SITE && { about: lead(x), index: true }) })),
     ...readable.filter((x) => canEdit(x, team(x.team))).map((x) => plain(`/e/${x.id}`, `Edit ${x.title}`)),

@@ -1,4 +1,5 @@
 import type { Db, Statement, Value } from './ports';
+import { Refusal } from './refusal';
 import {
   all, can, hasRole, isAdmin, isMember, LEVELS, otherAdmin, otherOwner, readableBy, revisionFor, ROLES, teamsFor,
   type Action, type Facts, type Listing, type Role, type Standing, type ViewerId, type Visibility,
@@ -9,10 +10,6 @@ import {
  * Every function takes the viewer first. The viewer must come from the session.
  */
 
-/** 404: missing or hidden, which look the same. 403: visible, but not allowed. 409: changed meanwhile. 422: not acceptable. */
-export class Refusal extends Error {
-  constructor(readonly status: 404 | 403 | 409 | 422, message: string) { super(message); }
-}
 const missing = () => new Refusal(404, 'Not found.');
 const denied = () => new Refusal(403, 'You do not have permission to do this.');
 const changed = () => new Refusal(409, 'This was changed by someone else. Load it again.');
@@ -32,6 +29,7 @@ export interface PageText extends PageLine {
 export interface DraftText { page: string; team: string; title: string; body: string; saved: string; visibility: Visibility; version: number; allowed: Action[] }
 export interface RevisionLine { n: number; title: string; visibility: Visibility; by: string; saved: string }
 export interface TeamLine { id: string; name: string; about: string; color: string; banner: 'graph' | 'plain'; role: Role | null }
+export interface Account { id: string; name: string; email: string | null; kind: 'member' | 'guest'; admin: number; disabled: number }
 export interface Entry { id: string; at: string; actor: string; action: string; team: string | null; page: string | null; subject: string | null; detail: string | null }
 
 interface Row {
@@ -211,6 +209,12 @@ export function content(db: Db, now = () => new Date().toISOString(), newId = ()
       return db.query(`SELECT id, at, actor, action, team, page, subject, detail FROM audit WHERE ${allowed.sql} ORDER BY at DESC, id DESC LIMIT ?`, [...allowed.params, Math.max(1, Math.min(MAX_LIST, Math.trunc(limit) || 1))]);
     },
 
+    async accounts(viewer: ViewerId): Promise<Account[]> {
+      await admin(viewer);
+      const allowed = isAdmin(viewer);
+      return db.query(`SELECT id, name, email, kind, admin, disabled FROM accounts WHERE ${allowed.sql} ORDER BY name, id LIMIT 1000`, allowed.params);
+    },
+
     async notices(viewer: ViewerId): Promise<Entry[]> {
       return db.query(`SELECT e.id, e.at, e.actor, e.action, e.team, e.page, e.subject, e.detail FROM notices n JOIN audit e ON e.id = n.entry JOIN accounts a ON a.id = n.account WHERE n.account = ? AND a.disabled = 0 ORDER BY e.at DESC, e.id DESC LIMIT ?`, [viewer, MAX_LIST]);
     },
@@ -375,13 +379,14 @@ export function content(db: Db, now = () => new Date().toISOString(), newId = ()
       ]);
     },
 
-    /** Takes effect on the person's next request. OFF-145 also ends their sessions. */
+    /** Takes effect on the person's next request, and ends their sessions. */
     async setDisabled(viewer: ViewerId, person: string, disabled: boolean): Promise<void> {
       const was = await target(viewer, person);
       if (!!was.disabled === disabled) throw invalid('Nothing to change.');
       await lastAdmin(was, person, disabled);
       await govern(viewer, { action: disabled ? 'account.disable' : 'account.enable', subject: person }, all(isAdmin(viewer), as(person, was), ...(was.admin && disabled ? [otherAdmin(person)] : [])), (mark) => [
         { sql: `UPDATE accounts SET disabled = ? WHERE id = ? AND ${mark.sql}`, params: [disabled ? 1 : 0, person, ...(mark.params ?? [])] },
+        ...(disabled ? [{ sql: `DELETE FROM sessions WHERE account = ? AND ${mark.sql}`, params: [person, ...(mark.params ?? [])] }] : []),
       ]);
     },
 

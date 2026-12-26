@@ -9,9 +9,10 @@
     migrations/       Database schema, in the order of the file names
     tests/            Vitest
 
-Only `GET /api/health` exists. The access policy and content repository below are
-tested, but no address uses them and no database is connected. The website still
-shows sample data, and changes made in it are lost when the page is reloaded.
+The API answers `/api/health` and, once a database and secrets are set, sign-in
+and accounts. The content repository below is tested, but no address reads pages
+from it yet. The website still shows sample data, and changes made in it are lost
+when the page is reloaded.
 
 ### Addresses
 
@@ -44,13 +45,28 @@ beside invented sample teams. Both are replaced when pages come from the API.
   audience for that text. Changing the level of a private page while a draft
   waits is refused.
 
+### Sign-in
+
+- `src/shared/app.ts` makes the API from what a deployment provides. Every change
+  must carry this site's own `Origin`, and no answer may be stored.
+- `src/shared/auth.ts` sets up Better Auth and lists the addresses that can be
+  reached. `src/shared/members.ts` holds invitations, recovery, passkeys and
+  limits. Decision: `docs/decisions/0001-better-auth.md`.
+- `src/web/SignIn.tsx` is the screen at `/sign-in`. An invitation link is
+  `/sign-in#<token>`: a browser does not send the part after `#` to the server.
+- To turn it on, a deployment needs a D1 database bound as `DB` with the
+  migrations applied, the variable `ORIGIN` (such as `https://docs.example.com`),
+  the secret `AUTH_SECRET` (32 random characters or more) and, for the first
+  admin only, the secret `SETUP_SECRET`. Open `/sign-in#setup`, then delete
+  `SETUP_SECRET`. Passkeys belong to the host name, so choose it first.
+
 Tests run on SQLite in memory, and the main paths also on a local D1 database.
 Not covered yet: page links, search, files, moving pages between teams, removing
 a team, and deleting pages in the trash or old audit entries by age.
 
 ## Planned
 
-D1 (FTS5 search), R2 for files, Better Auth, remote MCP. Cloudflare bindings are
+FTS5 search, R2 for files, remote MCP. Cloudflare bindings are
 added with the issue that first needs them. Adapters for other hosts implement
 `src/shared/ports.ts`.
 

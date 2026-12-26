@@ -13,6 +13,8 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@better-auth/passkey": "1.7.32",
+    "better-auth": "1.7.32",
     "hono": "^5.0.5",
     "mermaid": "13.0.0",
     "prosemirror-commands": "1.7.3",
