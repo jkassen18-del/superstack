@@ -379,14 +379,17 @@ export function content(db: Db, now = () => new Date().toISOString(), newId = ()
       ]);
     },
 
-    /** Takes effect on the person's next request. Sessions, recovery codes and open links end, so enabling brings none back. */
+    /** Takes effect on the person's next request. Sessions, recovery codes, open links and the invitations they made end, so enabling brings none back. */
     async setDisabled(viewer: ViewerId, person: string, disabled: boolean): Promise<void> {
       const was = await target(viewer, person);
       if (!!was.disabled === disabled) throw invalid('Nothing to change.');
       await lastAdmin(was, person, disabled);
       await govern(viewer, { action: disabled ? 'account.disable' : 'account.enable', subject: person }, all(isAdmin(viewer), as(person, was), ...(was.admin && disabled ? [otherAdmin(person)] : [])), (mark) => [
         { sql: `UPDATE accounts SET disabled = ? WHERE id = ? AND ${mark.sql}`, params: [disabled ? 1 : 0, person, ...(mark.params ?? [])] },
-        ...(disabled ? ['sessions', 'codes', 'invitations'].map((from) => ({ sql: `DELETE FROM ${from} WHERE account = ?${from === 'invitations' ? ' AND used IS NULL' : ''} AND ${mark.sql}`, params: [person, ...(mark.params ?? [])] })) : []),
+        ...(disabled ? [
+          ...['sessions', 'codes'].map((from) => ({ sql: `DELETE FROM ${from} WHERE account = ? AND ${mark.sql}`, params: [person, ...(mark.params ?? [])] })),
+          { sql: `DELETE FROM invitations WHERE (account = ? OR actor = ?) AND used IS NULL AND ${mark.sql}`, params: [person, person, ...(mark.params ?? [])] },
+        ] : []),
       ]);
     },
 
