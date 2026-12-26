@@ -171,6 +171,16 @@ describe('passkeys', () => {
     expect((await b.register(await device(ORIGIN, false))).status).toBe(400);
   });
 
+  it('refuses to sign in with a known passkey when the device did not check the person', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { key } = await firstAdmin(), b = browser('192.0.2.71');
+    key.verified = false;
+    expect((await b.signIn(key)).status).toBe(400);
+    expect(await b.me()).toBeNull();
+    key.verified = true;
+    expect((await b.signIn(key)).status).toBe(200);
+  });
+
   it('refuses an old challenge', async () => {
     const { key } = await firstAdmin(), b = browser();
     const { body } = await b.send('GET', '/auth/passkey/generate-authenticate-options');
@@ -217,7 +227,9 @@ describe('recovery', () => {
     expect(await b.me()).toBeNull();
     expect((await browser('192.0.2.81').signIn(key)).status).toBe(401);
     expect((await browser('192.0.2.82').send('POST', '/recover', { email: 'ana@example.com', code: codes[0] })).status).toBe(404);
-    expect((await lost.send('GET', '/account')).body.codes).toBe(7);
+    // The other codes may be in the same wrong hands, so they end too.
+    expect((await lost.send('GET', '/account')).body.codes).toBe(0);
+    expect((await browser('192.0.2.83').send('POST', '/recover', { email: 'ana@example.com', code: codes[1] })).status).toBe(404);
     expect(await db.query('SELECT 1 FROM notices')).not.toHaveLength(0);
   });
 
@@ -235,7 +247,69 @@ describe('recovery', () => {
   });
 });
 
+describe('after the passkeys are replaced', () => {
+  const recover = (address: string, code: string) => { const b = browser(address); return b.send('POST', '/recover', { email: 'ben@example.com', code }).then((x) => ({ b, status: x.status })); };
+  const useLink = async (address: string, token: string) => { const b = browser(address), { status } = await b.send('POST', '/join', { token, email: 'ben@example.com' }); return { b, status }; };
+  async function start() {
+    const { b: admin } = await firstAdmin(), ben = await joined(admin), { codes } = (await ben.b.send('POST', '/account/codes')).body as { codes: string[] };
+    return { admin, ben, codes, reset: async () => (await admin.send('POST', `/accounts/${ben.id}/reset`)).body.token as string };
+  }
+
+  it('by a reset link, no older code or open recovery works', async () => {
+    const { ben, codes, reset } = await start(), token = await reset();
+    const thief = await recover('192.0.2.110', codes[0]), owner = await useLink('192.0.2.111', token);
+    expect(thief.status).toBe(200);
+    expect((await owner.b.register(await device(ORIGIN))).status).toBe(200);
+    expect((await thief.b.register(await device(ORIGIN))).status).toBe(401);
+    expect((await recover('192.0.2.112', codes[1])).status).toBe(404);
+    expect((await owner.b.me()).id).toBe(ben.id);
+  });
+
+  it('by a recovery code, no older reset link or other open recovery works', async () => {
+    const { ben, codes, reset } = await start(), token = await reset();
+    const owner = await recover('192.0.2.113', codes[0]), other = await recover('192.0.2.114', codes[1]), opened = await useLink('192.0.2.115', token);
+    expect((await owner.b.register(await device(ORIGIN))).status).toBe(200);
+    for (const x of [other, opened]) { expect(x.status).toBe(200); expect((await x.b.register(await device(ORIGIN))).status).toBe(401); }
+    expect((await useLink('192.0.2.116', token)).status).toBe(404);
+    expect((await owner.b.me()).id).toBe(ben.id);
+  });
+
+  it('leaves the codes and links of other people alone', async () => {
+    const { admin, codes, reset } = await start(), mine = (await admin.send('POST', '/account/codes')).body.codes as string[], token = await reset();
+    const { body } = await admin.send('POST', '/invitations', { email: 'cara@example.com', kind: 'member' }), lost = browser('192.0.2.117');
+    await lost.send('POST', '/recover', { email: 'ana@example.com', code: mine[0] });
+    expect((await lost.register(await device(ORIGIN))).status).toBe(200);
+    expect((await recover('192.0.2.118', codes[0])).status).toBe(200);
+    expect((await useLink('192.0.2.119', token)).status).toBe(200);
+    expect((await browser('192.0.2.120').send('POST', '/join', { token: body.token, email: 'cara@example.com', name: 'Cara' })).status).toBe(200);
+  });
+
+  it('or the account was disabled, no older code or link works when it is enabled again', async () => {
+    const { admin, ben, codes, reset } = await start(), token = await reset(), open = await recover('192.0.2.121', codes[0]);
+    for (const disabled of [true, false]) expect((await admin.send('PATCH', `/accounts/${ben.id}`, { disabled })).status).toBe(200);
+    expect((await open.b.register(await device(ORIGIN))).status).toBe(401);
+    expect((await recover('192.0.2.122', codes[1])).status).toBe(404);
+    expect((await useLink('192.0.2.123', token)).status).toBe(404);
+    // The passkey itself still works.
+    expect((await browser('192.0.2.124').signIn(ben.key)).status).toBe(200);
+  });
+});
+
 describe('sessions', () => {
+  it('end elsewhere when a passkey is removed', async () => {
+    const { b, key } = await firstAdmin(), second = await device(ORIGIN), other = browser('192.0.2.125');
+    await b.register(second);
+    expect((await other.signIn(second)).status).toBe(200);
+    const [{ id }] = await db.query<{ id: string }>('SELECT id FROM passkeys WHERE credential = ?', [second.id]);
+    // A removal that is refused changes nothing.
+    expect((await b.send('DELETE', `/account/passkeys/${'f'.repeat(32)}`)).status).toBe(404);
+    expect(await other.me()).not.toBeNull();
+    expect((await b.send('DELETE', `/account/passkeys/${id}`)).status).toBe(200);
+    expect(await other.me()).toBeNull();
+    expect(await b.me()).not.toBeNull();
+    expect((await browser('192.0.2.126').signIn(key)).status).toBe(200);
+  });
+
   it('ends them when the account is disabled, and does not start new ones', async () => {
     const { b: admin } = await firstAdmin(), ben = await joined(admin);
     expect((await admin.send('PATCH', `/accounts/${ben.id}`, { disabled: true })).status).toBe(200);
@@ -247,10 +321,12 @@ describe('sessions', () => {
   });
 
   it('signs out here, or everywhere else', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { b, key } = await firstAdmin(), phone = browser('192.0.2.96');
     await phone.signIn(key);
     const old = new Map(phone.jar);
     expect((await phone.send('POST', '/auth/sign-out', {})).status).toBe(200);
+    expect(log).not.toHaveBeenCalled();
     phone.jar.clear(); for (const [k, v] of old) phone.jar.set(k, v);
     expect(await phone.me()).toBeNull();
     phone.jar.clear();
@@ -325,6 +401,62 @@ describe('requests', () => {
     expect((await post('2001:db8:1:2::1')).status).toBe(404);
     later(11);
     expect((await post('2001:db8:1:1::1')).status).toBe(404);
+  });
+
+  it('counts every way to write an IPv6 network as one', async () => {
+    const post = async (address: string) => (await browser(address).send('POST', '/recover', { email: 'ana@example.com', code: 'aaaa-aaaa-aaaa-aaaa' })).status;
+    const same = ['2001:db8::1', '2001:db8::2:0:0:1', '2001:0db8::3', '2001:DB8:0:0:4::', '2001:db8:0:0:1:2:3:4', '2001:db8::1:2:3:5', '2001:db8:0::9', '2001:db8::a', '2001:db8::b:1', '2001:db8::c'];
+    for (const address of same) expect([address, await post(address)]).toEqual([address, 404]);
+    expect(await post('2001:db8::ffff:1')).toBe(429);
+    for (const address of ['2001:db8:0:1::1', '2001:db8:1::1', '::1', '::ffff:192.0.2.9']) expect([address, await post(address)]).toEqual([address, 404]);
+    // An IPv4 address written as IPv6 is one address, not a network of all of them.
+    for (let i = 0; i < 9; i++) await post('::ffff:192.0.2.9');
+    expect([await post('::ffff:192.0.2.9'), await post('192.0.2.9'), await post('::ffff:192.0.2.8')]).toEqual([429, 429, 404]);
+  });
+
+  it('never stops someone from signing out, or from signing in because others asked for options', async () => {
+    const { b, key } = await firstAdmin(), noisy = browser();
+    for (let i = 0; i < 70; i++) await noisy.send('GET', '/auth/passkey/generate-authenticate-options');
+    expect((await browser().signIn(key)).status).toBe(200);
+    for (let i = 0; i < 135; i++) await noisy.send('GET', '/auth/passkey/generate-authenticate-options');
+    expect((await noisy.send('GET', '/auth/passkey/generate-authenticate-options')).status).toBe(429);
+    expect((await b.send('POST', '/auth/sign-out', {})).status).toBe(200);
+    expect(await b.me()).toBeNull();
+  });
+
+  it('limits failed sign-ins, and does not count the ones that work', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { key } = await firstAdmin(), many = browser('192.0.2.72'), eve = browser('192.0.2.73');
+    for (let i = 0; i < 65; i++) expect((await many.signIn(key)).status).toBe(200);
+    for (let i = 0; i < 60; i++) expect((await eve.send('POST', '/auth/passkey/verify-authentication', { response: {} })).status).toBeLessThan(429);
+    expect((await eve.signIn(key)).status).toBe(429);
+    later(11);
+    expect((await eve.signIn(key)).status).toBe(200);
+  });
+
+  it('gives no passkey options to another site', async () => {
+    const { b } = await firstAdmin();
+    for (const path of ['authenticate', 'register']) {
+      for (const from of ['cross-site', 'same-site', 'none']) expect((await b.send('GET', `/auth/passkey/generate-${path}-options`, undefined, { 'sec-fetch-site': from })).status).toBe(403);
+      expect((await b.send('GET', `/auth/passkey/generate-${path}-options`, undefined, { 'sec-fetch-site': 'same-origin' })).status).toBe(200);
+    }
+  });
+
+  it('reads no more of a body than it accepts, and stores no name that the caller sends', async () => {
+    const { b, key: first } = await firstAdmin();
+    // Signing out comes last and needs no body, so it does not read one.
+    for (const [path, status] of [['/auth/passkey/verify-authentication', 422], ['/auth/passkey/verify-registration', 422], ['/join', 422], ['/auth/sign-out', 200]] as const) {
+      let sent = 0;
+      const endless = new ReadableStream({ pull(to) { sent++; to.enqueue(new Uint8Array(16_384).fill(32)); if (sent > 500) to.close(); } });
+      const res = await app.request(new Request(`${ORIGIN}/api${path}`, { method: 'POST', body: endless, duplex: 'half', headers: { origin: ORIGIN, 'content-type': 'application/json', cookie: [...b.jar].map(([k, v]) => `${k}=${v}`).join('; ') } } as RequestInit));
+      expect([path, res.status]).toEqual([path, status]);
+      expect(sent).toBeLessThan(10);
+    }
+    expect((await b.signIn(first)).status).toBe(200);
+    const { body } = await b.send('GET', `/auth/passkey/generate-register-options?name=${'n'.repeat(500)}`), key = await device(ORIGIN);
+    expect(JSON.stringify(body)).not.toContain('nnnn');
+    expect((await b.send('POST', '/auth/passkey/verify-registration', { response: key.register(body.challenge), name: 'n'.repeat(500) })).status).toBe(200);
+    expect(await db.query('SELECT 1 FROM passkeys WHERE name IS NOT NULL')).toEqual([]);
   });
 
   it('refuses a body that is not small JSON, and never lets an answer be stored', async () => {

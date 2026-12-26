@@ -124,6 +124,13 @@ describe('page API', () => {
     for (const who of ['eli', 'gus'] as const) expect((await call(who, 'GET', '/notices')).body.notices).toEqual([]);
   });
 
+  it('asks for a recent sign-in before a page or a team gets a new owner', async () => {
+    const id = await page('team');
+    await db.batch([{ sql: 'UPDATE sessions SET created = ?', params: [new Date(Date.now() - 11 * 60_000).toISOString()] }]);
+    for (const x of [await call('olu', 'POST', `/pages/${id}/transfer`, { to: 'olu' }), await call('ana', 'PUT', '/teams/eng/members/mia', { role: 'owner' })]) expect([x.status, x.body.code]).toEqual([403, 'confirm']);
+    expect((await call('olu', 'PUT', '/teams/eng/members/mia', { role: 'viewer' })).status).toBe(200);
+  });
+
   it('answers a value of the wrong kind with 422, never with an internal error', async () => {
     const log = vi.spyOn(console, 'error'), id = await page('team');
     const odd = [undefined, null, 1.5, -1, '1', true, [], {}, { $gt: '' }, 'x', '__proto__'];

@@ -19,8 +19,27 @@ export interface Services extends Partial<Settings> {
 const MAX_JSON = 64 * 1024;
 type Input = Record<string, unknown>;
 
-/** One home network has many IPv6 addresses, but one prefix. */
-const network = (address = 'unknown') => (address.includes(':') ? address.split(':').slice(0, 4).join(':') : address);
+/** One home network has many IPv6 addresses, but one prefix: the first 64 bits, whichever way the address is shortened. */
+function network(address = 'unknown') {
+  const old = address.match(/^::ffff:(\d+(?:\.\d+){3})$/i)?.[1];
+  if (old || !address.includes(':')) return old ?? address;
+  const [start, end] = address.split('::').map((part) => part.split(':').filter(Boolean));
+  const groups = end ? [...start, ...Array<string>(Math.max(0, 8 - start.length - end.length)).fill('0'), ...end] : start;
+  return groups.slice(0, 4).map((group) => parseInt(group, 16).toString(16)).join(':');
+}
+const tooLarge = () => new Refusal(422, 'This is too large.');
+/** Stops reading at `most` bytes, so a large body costs no memory. */
+async function read(request: Request, most: number) {
+  if (Number(request.headers.get('content-length') ?? 0) > most) throw tooLarge();
+  const reader = request.body?.getReader(), decoder = new TextDecoder();
+  let all = '', size = 0;
+  for (let part = await reader?.read(); part && !part.done; part = await reader!.read()) {
+    size += part.value.length;
+    if (size > most) { await reader!.cancel(); throw tooLarge(); }
+    all += decoder.decode(part.value, { stream: true });
+  }
+  return all + decoder.decode();
+}
 const text = (value: unknown) => { if (typeof value !== 'string' || value.length > 1000) throw new Refusal(422, 'Something is missing or too long.'); return value; };
 
 export function createApp({ db, origin, secret, setup, caller }: Services = {}) {
@@ -44,7 +63,8 @@ export function createApp({ db, origin, secret, setup, caller }: Services = {}) 
 
   const site = new URL(origin).origin, people = members(db), store = content(db), auth = signIn(db, people, { origin, secret });
   /** `most` attempts in ten minutes for one network. The secret keeps the stored key from being turned back into an address. */
-  const limit = async (c: Context, kind: string, most: number) => people.attempt(`${secret}:${kind}:${network(caller?.(c.req.raw))}`, most, 600);
+  const from = (c: Context, kind: string) => `${secret}:${kind}:${network(caller?.(c.req.raw))}`;
+  const limit = async (c: Context, kind: string, most: number) => people.attempt(from(c, kind), most, 600);
   /** The session of this request, with the account as it is now. */
   async function session(c: Context): Promise<{ person: Person; id: string; fresh: boolean } | undefined> {
     if (!cookie(c.req.raw.headers, SESSION)) return undefined;
@@ -61,9 +81,7 @@ export function createApp({ db, origin, secret, setup, caller }: Services = {}) 
   }
   async function body(c: Context, most = MAX_JSON): Promise<Input> {
     if (!/^application\/json\b/i.test(c.req.header('content-type') ?? '')) throw new Refusal(422, 'Send JSON.');
-    if (Number(c.req.header('content-length') ?? 0) > most) throw new Refusal(422, 'This is too large.');
-    const raw = await c.req.text();
-    if (raw.length > most) throw new Refusal(422, 'This is too large.');
+    const raw = await read(c.req.raw, most);
     let value: unknown;
     try { value = JSON.parse(raw); } catch { throw new Refusal(422, 'Send JSON.'); }
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Refusal(422, 'Send JSON.');
@@ -80,8 +98,20 @@ export function createApp({ db, origin, secret, setup, caller }: Services = {}) 
   app.on(['GET', 'POST'], '/auth/*', async (c) => {
     const path = new URL(c.req.url).pathname.slice('/api/auth'.length);
     if (PATHS[path as keyof typeof PATHS] !== c.req.method) return c.notFound();
-    await limit(c, 'sign-in', 60);
-    const request = new Request(c.req.raw), registers = path.endsWith('register-options') || path === '/passkey/verify-registration';
+    const checks = path.includes('/verify-'), registers = path.endsWith('register-options') || path === '/passkey/verify-registration';
+    if (path.endsWith('-options')) {
+      // Another site can cause a GET in someone's browser. It must not use up the limit of their network (T15).
+      if ((c.req.header('sec-fetch-site') ?? 'same-origin') !== 'same-origin') throw new Refusal(403, 'This request did not come from the site.');
+      await limit(c, 'options', 200);
+    }
+    // Only failures count, so a busy office can sign in. Signing out always works.
+    if (checks) await people.spent(from(c, 'sign-in'), 60);
+    // Better Auth gets the passkey answer and nothing else that the caller sends, such as a name to store.
+    const request = new Request(`${site}/api/auth${path}`, {
+      method: c.req.method, headers: c.req.raw.headers,
+      ...(c.req.method === 'POST' && { body: JSON.stringify(checks ? { response: (await body(c)).response } : {}) }),
+    });
+    request.headers.delete('content-length');
     if (registers) {
       if (cookie(request.headers, CLAIM)) {
         // The claim decides whose passkey this is, not a session that happens to be open on this device.
@@ -90,7 +120,8 @@ export function createApp({ db, origin, secret, setup, caller }: Services = {}) 
     }
     const answer = await auth.handler(request), done = new Response(answer.ok ? answer.body : JSON.stringify({ error: (await answer.json().catch(() => null) as { message?: string } | null)?.message ?? 'That did not work. Try again.' }), answer);
     if (!answer.ok) { done.headers.set('content-type', 'application/json'); done.headers.delete('content-length'); }
-    if (path.includes('/verify-') && answer.ok) {
+    if (checks && !answer.ok) await limit(c, 'sign-in', 60);
+    if (checks && answer.ok) {
       // The browser needs only to know that it worked. The session token stays in its cookie.
       const plain = new Response(JSON.stringify({ ok: true }), { headers: { 'content-type': 'application/json' } });
       for (const value of answer.headers.getSetCookie()) plain.headers.append('set-cookie', value);
@@ -134,7 +165,7 @@ export function createApp({ db, origin, secret, setup, caller }: Services = {}) 
     const { person } = await signedIn(c);
     return c.json({ passkeys: await people.passkeys(person.id), codes: await people.codesLeft(person.id) });
   });
-  app.delete('/account/passkeys/:id', async (c) => { await people.removePasskey((await signedIn(c, true)).person.id, c.req.param('id')); return c.json({ ok: true }); });
+  app.delete('/account/passkeys/:id', async (c) => { const now = await signedIn(c, true); await people.removePasskey(now.person.id, c.req.param('id'), now.id); return c.json({ ok: true }); });
   app.post('/account/codes', async (c) => c.json({ codes: await people.renewCodes((await signedIn(c, true)).person.id) }));
   app.post('/account/sessions/end-others', async (c) => { const now = await signedIn(c); return c.json({ ended: await people.endOtherSessions(now.person.id, now.id) }); });
 

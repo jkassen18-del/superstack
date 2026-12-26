@@ -58,7 +58,8 @@ export function pagesApi(app: Hono, store: ReturnType<typeof content>, { viewer,
   app.post('/pages/:id/trash', async (c) => c.json({ version: await store.trash(await member(c), id(c)) }));
   app.post('/pages/:id/restore', async (c) => c.json({ version: await store.restore(await member(c), id(c)) }));
   app.delete('/pages/:id', async (c) => { await store.purge(await member(c), id(c)); return c.json({ ok: true }); });
-  app.post('/pages/:id/transfer', async (c) => { const who = await member(c); return c.json({ version: await store.transfer(who, id(c), word((await body(c)).to)) }); });
+  // A new owner is hard to undo, so an old session is not enough for it (T14).
+  app.post('/pages/:id/transfer', async (c) => { const who = await member(c, true); return c.json({ version: await store.transfer(who, id(c), word((await body(c)).to)) }); });
 
   app.get('/teams', async (c) => c.json({ teams: await store.teams(await viewer(c)) }));
   app.post('/teams', async (c) => {
@@ -73,7 +74,9 @@ export function pagesApi(app: Hono, store: ReturnType<typeof content>, { viewer,
   });
   app.get('/teams/:id/members', async (c) => c.json({ members: await store.members(await viewer(c), id(c)) }));
   app.put('/teams/:id/members/:person', async (c) => {
-    const who = await member(c), { role } = await body(c);
+    let who = await member(c);
+    const { role } = await body(c);
+    if (role === 'owner') who = await member(c, true);
     await store.setRole(who, id(c), c.req.param('person'), word(role) as Role);
     return c.json({ ok: true });
   });
