@@ -400,6 +400,7 @@ export function content(db: Db, now = () => new Date().toISOString(), newId = ()
       await lastAdmin(was, person, kind === 'guest');
       await govern(viewer, { action: 'account.kind', subject: person, detail: `${was.kind} to ${kind}` }, all(isAdmin(viewer), as(person, was), ...(was.admin && !was.disabled ? [otherAdmin(person)] : [])), (mark) => [
         ...(kind === 'guest' ? ['roles', 'shares'].map((from) => ({ sql: `DELETE FROM ${from} WHERE account = ? AND ${mark.sql}`, params: [person, ...(mark.params ?? [])] })) : []),
+        ...(was.admin ? [madeAsAdmin(person, mark)] : []),
         { sql: `UPDATE accounts SET kind = ?, admin = 0 WHERE id = ? AND ${mark.sql}`, params: [kind, person, ...(mark.params ?? [])] },
       ]);
     },
@@ -412,10 +413,16 @@ export function content(db: Db, now = () => new Date().toISOString(), newId = ()
       await govern(viewer, {
         action: 'account.admin', subject: person, detail: on ? 'granted' : 'removed', tell: { sql: 'SELECT a.id FROM accounts a WHERE a.admin = 1 AND a.id <> ?', params: [viewer] },
       }, all(isAdmin(viewer), as(person, was), ...(on ? [] : [otherAdmin(person)])), (mark) => [
+        ...(on ? [] : [madeAsAdmin(person, mark)]),
         { sql: `UPDATE accounts SET admin = ? WHERE id = ? AND ${mark.sql}`, params: [on ? 1 : 0, person, ...(mark.params ?? [])] },
       ]);
     },
   };
+
+  /** What an admin made for others ends with the role, so getting the role back does not revive it. Their own recovery stays. */
+  function madeAsAdmin(person: string, mark: Statement): Statement {
+    return { sql: `DELETE FROM invitations WHERE actor = ? AND (account IS NULL OR account <> actor) AND used IS NULL AND ${mark.sql}`, params: [person, ...(mark.params ?? [])] };
+  }
 
   interface Person { kind: 'member' | 'guest'; admin: number; disabled: number }
   async function target(viewer: ViewerId, person: string): Promise<Person> {

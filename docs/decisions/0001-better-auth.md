@@ -20,9 +20,10 @@ Auth is open source with two-factor, passkey and SSO plugins.
   passkeys, ends every session and every other code and open link, and leaves an
   audit entry and a notice. The person then makes new codes. Disabling an account
   ends its codes and links too. Both also end the unused invitations and reset
-  links that the account made as an admin. Codes and passkeys are saved only
-  while the session that asked exists, and a new session stays only while its
-  passkey exists, so a request that runs during a reset leaves nothing behind.
+  links that the account made as an admin, and so does losing the role. Codes,
+  passkeys, invitations and reset links are saved only while the session that
+  asked exists, and a new session stays only while its passkey exists, so a
+  request that runs during a reset leaves nothing behind.
 - **Allow-list.** Five Better Auth addresses can be reached. All others answer
   404, so an upgrade cannot open a new way in.
 - **Our own storage adapter.** The account, its passkey and the used invitation

@@ -136,7 +136,8 @@ describe('invitations', () => {
     const { body } = await ben.b.send('POST', '/invitations', { email: 'cara@example.com', kind: 'member' });
     const cara = browser('192.0.2.50');
     expect((await cara.send('POST', '/join', { token: body.token, email: 'cara@example.com', name: 'Cara' })).status).toBe(200);
-    expect((await admin.send('PATCH', `/accounts/${ben.id}`, { admin: false })).status).toBe(200);
+    // Changed in the database only, because the API also deletes the invitation. This is the second line of defence.
+    await db.batch([{ sql: 'UPDATE accounts SET admin = 0 WHERE id = ?', params: [ben.id] }]);
     expect((await cara.register(await device(ORIGIN))).status).toBe(404);
     expect(await db.query('SELECT 1 FROM accounts')).toHaveLength(2);
   });
@@ -326,6 +327,21 @@ describe('the invitations and reset links that an admin made', () => {
     expect([await use(bad, 'bad@example.com'), await use(good, 'good@example.com')]).toEqual([404, 200]);
   });
 
+  it('end when they lose the role, and do not come back with it', async () => {
+    for (const change of ['admin', 'kind']) {
+      db = sqlite(); app = createApp({ db, origin: ORIGIN, secret: SECRET, setup: SETUP, caller: (r) => r.headers.get('x-test-address') ?? '192.0.2.1' });
+      const { ana, ben, make, link } = await start(), bad = await make(ben.b, 'bad@example.com'), good = await make(ana, 'good@example.com'), reset = await link(ben.b);
+      const { codes } = (await ben.b.send('POST', '/account/codes')).body, own = browser(`192.0.2.${last++}`);
+      expect((await own.send('POST', '/recover', { email: 'ben@example.com', code: codes[0] })).status).toBe(200);
+      if (change === 'kind') for (const kind of ['guest', 'member']) expect((await ana.send('PUT', `/accounts/${ben.id}/kind`, { kind })).status).toBe(200);
+      else expect((await ana.send('PATCH', `/accounts/${ben.id}`, { admin: false })).status).toBe(200);
+      expect((await ana.send('PATCH', `/accounts/${ben.id}`, { admin: true })).status).toBe(200);
+      expect([change, await use(bad, 'bad@example.com'), await use(reset, 'cara@example.com'), await use(good, 'good@example.com')]).toEqual([change, 404, 404, 200]);
+      // Losing a role does not stop them from recovering their own account.
+      expect((await own.register(await device(ORIGIN))).status).toBe(200);
+    }
+  });
+
   it('end when they are disabled, and do not come back', async () => {
     const { ana, ben, make, link } = await start(), bad = await make(ben.b, 'bad@example.com'), good = await make(ana, 'good@example.com'), reset = await link(ben.b);
     for (const disabled of [true, false]) expect((await ana.send('PATCH', `/accounts/${ben.id}`, { disabled })).status).toBe(200);
@@ -361,6 +377,18 @@ describe('a request that runs while the passkeys are replaced', () => {
     before('INSERT INTO passkeys', reset);
     expect((await ben.b.register(extra)).status).toBe(401);
     expect(await db.query('SELECT credential FROM passkeys WHERE account = ?', [ben.id])).toEqual([{ credential: key.id }]);
+  });
+
+  it('makes no invitation and no reset link', async () => {
+    for (const kind of ['invitation', 'link']) {
+      db = sqlite(); app = createApp({ db, origin: ORIGIN, secret: SECRET, setup: SETUP, caller: (r) => r.headers.get('x-test-address') ?? '192.0.2.1' });
+      const { admin, ben, reset } = await start(), [{ id: ana }] = await db.query<{ id: string }>("SELECT id FROM accounts WHERE name = 'Ana Lima'");
+      await admin.send('PATCH', `/accounts/${ben.id}`, { admin: true });
+      before('INSERT INTO invitations', reset);
+      const late = kind === 'link' ? await ben.b.send('POST', `/accounts/${ana}/reset`) : await ben.b.send('POST', '/invitations', { email: 'bad@example.com', kind: 'member', admin: true });
+      expect([kind, late.status, late.body.code]).toEqual([kind, 401, 'sign-in']);
+      expect((await admin.send('GET', '/invitations')).body.invitations).toEqual([]);
+    }
   });
 
   it('starts no session with an old passkey', async () => {

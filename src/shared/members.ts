@@ -83,30 +83,32 @@ export function members(db: Db, clock = () => Date.now(), newId = () => crypto.r
 
   return {
     /** Lets one person make an account. The token is shown once, to the admin, who passes it on. */
-    async invite(viewer: ViewerId, address: unknown, kind: 'member' | 'guest', asAdmin = false): Promise<{ id: string; token: string; expires: string }> {
+    async invite(viewer: ViewerId, session: string, address: unknown, kind: 'member' | 'guest', asAdmin = false): Promise<{ id: string; token: string; expires: string }> {
       await admin(viewer);
       const to = email(address), token = secret(), id = newId(), expires = time(7 * DAY);
       if (kind !== 'member' && kind !== 'guest') throw new Refusal(422, 'Unknown value.');
       if (asAdmin && kind === 'guest') throw new Refusal(422, 'A guest cannot be an admin.');
       const hashed = await hash(token);
-      const done = await act(viewer!, { action: 'invitation.create', subject: id, detail: asAdmin ? 'admin' : kind, ...(asAdmin && { tell: everyAdmin(viewer!) }) }, all(isAdmin(viewer), free(to)), (mark) => [
+      const done = await act(viewer!, { action: 'invitation.create', subject: id, detail: asAdmin ? 'admin' : kind, ...(asAdmin && { tell: everyAdmin(viewer!) }) }, all(isAdmin(viewer), open(viewer, session), free(to)), (mark) => [
         // A new invitation replaces the old one for the same address.
         { sql: `DELETE FROM invitations WHERE email = ? AND account IS NULL AND used IS NULL AND ${mark.sql}`, params: [to, ...mark.params] },
         { sql: `INSERT INTO invitations (id, hash, email, kind, admin, actor, created, expires) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${mark.sql}`, params: [id, hashed, to, kind, asAdmin ? 1 : 0, viewer, time(), expires, ...mark.params] },
       ]);
+      if (!done && !(await stillOpen(viewer, session))) throw signedOut();
       if (!done) throw new Refusal(422, 'This address already has an account.');
       return { id, token, expires };
     },
 
     /** For someone who lost every passkey. Their passkeys and sessions end when the link is used. */
-    async reset(viewer: ViewerId, account: string): Promise<{ id: string; token: string; expires: string }> {
+    async reset(viewer: ViewerId, session: string, account: string): Promise<{ id: string; token: string; expires: string }> {
       await admin(viewer);
       const token = secret(), hashed = await hash(token), id = newId(), expires = time(DAY);
       const fits = { sql: 'EXISTS (SELECT 1 FROM accounts x WHERE x.id = ? AND x.disabled = 0 AND x.email IS NOT NULL)', params: [account] };
-      const done = await act(viewer!, { action: 'account.reset', subject: account, tell: { sql: 'SELECT a.id FROM accounts a WHERE a.id = ? OR (a.admin = 1 AND a.id <> ?)', params: [account, viewer] } }, all(isAdmin(viewer), fits), (mark) => [
+      const done = await act(viewer!, { action: 'account.reset', subject: account, tell: { sql: 'SELECT a.id FROM accounts a WHERE a.id = ? OR (a.admin = 1 AND a.id <> ?)', params: [account, viewer] } }, all(isAdmin(viewer), open(viewer, session), fits), (mark) => [
         { sql: `DELETE FROM invitations WHERE account = ? AND used IS NULL AND ${mark.sql}`, params: [account, ...mark.params] },
         { sql: `INSERT INTO invitations (id, hash, email, name, kind, account, actor, created, expires) SELECT ?, ?, x.email, x.name, x.kind, x.id, ?, ?, ? FROM accounts x WHERE x.id = ? AND ${mark.sql}`, params: [id, hashed, viewer, time(), expires, account, ...mark.params] },
       ]);
+      if (!done && !(await stillOpen(viewer, session))) throw signedOut();
       if (!done) throw new Refusal(404, 'Not found.');
       return { id, token, expires };
     },
