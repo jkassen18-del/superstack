@@ -1,21 +1,25 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, Level, ShareDialog } from './dialogs';
 import { at, go } from './address';
 import { Icon } from './icons';
 import { buildRequest, MAX_SPEC, problems, snippets, type Field, type Operation, type Param, type Reply } from './openapi';
 import type { Team, Visibility } from './sample';
-import { canEdit, canPublish, levels, useApp, type TeamApi } from './state';
+import { canPublish, levels, managesApi, useApp, type TeamApi } from './state';
 import { MainButton } from './MainButton';
 
 const Method = ({ name }: { name: string }) => <span className="method" data-method={name}>{name}</span>;
 const keyOf = (q: Param) => `${q.in} ${q.name}`;
 interface Sent { values: Record<string, string>; body: string; reply: Reply; url: string; op: Operation }
 
-/** An endpoint shown inside a page, linked to its reference. The page's own team wins when two APIs share a path. */
+/**
+ * An endpoint shown inside a page, linked to its reference. It opens only an API of the page's own team, so another team
+ * cannot take over a link by importing the same path. To use another team's API, the author names it: `GET /claims in expenses`.
+ */
 export function Endpoint({ value, home }: { value: string; home: string }) {
   const { apis } = useApp();
-  const [method, path] = value.trim().split(/\s+/);
-  const op = [...apis].sort((a, b) => Number(b.team === home) - Number(a.team === home)).flatMap((a) => a.operations).find((o) => o.method === method?.toUpperCase() && o.path === path);
+  const [method, path, word, named, more] = value.trim().split(/\s+/);
+  const from = word === undefined ? apis.filter((a) => a.team === home) : apis.filter((a) => word === 'in' && a.id === named && more === undefined);
+  const op = from.flatMap((a) => a.operations).find((o) => o.method === method?.toUpperCase() && o.path === path);
   if (!op) return <p className="endpoint missing"><code>{value}</code><small>This endpoint does not exist, or you cannot open it.</small></p>;
   return <a className="endpoint" href={at(`/a/${op.id}`)}><Method name={op.method} /><code>{op.path}</code><small>{op.summary}</small><Icon name="chevron" /></a>;
 }
@@ -62,7 +66,7 @@ export function ApiView({ api, operation }: { api: TeamApi; operation?: Operatio
           {!groups.length && <p className="hint">No endpoint matches “{filter}”.</p>}
         </nav>
       </aside>
-      {operation ? <OperationView key={operation.id} op={operation} home={at(`/reference/${api.id}`)} server={server} sent={sent} onSend={(s) => setSent((all) => [s, ...all].slice(0, 6))} onServer={setServer} servers={api.servers} /> : <Overview api={api} />}
+      {operation ? <OperationView key={operation.id} op={operation} home={at(`/reference/${api.id}`)} link={`@[api](${operation.method} ${operation.path} in ${api.id})`} server={server} sent={sent} onSend={(s) => setSent((all) => [s, ...all].slice(0, 6))} onServer={setServer} servers={api.servers} /> : <Overview api={api} />}
     </div>
   );
 }
@@ -71,13 +75,13 @@ function Overview({ api }: { api: TeamApi }) {
   const app = useApp();
   const team = app.team(api.team);
   const [sharing, setSharing] = useState(false);
-  const editable = canEdit(api, team) && canPublish(api.visibility, team);
+  const editable = managesApi(api, team);
   return (
     <div className="api-doc overview">
       <h1>{api.title}</h1>
       <div className="api-meta">
         <Level level={api.visibility} team={team.name} author={api.author} />{api.version && <small>Version: {api.version}</small>}
-        {editable && <><button className="button" onClick={() => setSharing(true)}><Icon name="share" />Share</button><button className="text-button" onClick={() => app.removeApi(api)}>Remove</button></>}
+        {editable && <><button className="button" onClick={() => setSharing(true)}><Icon name="share" />Share</button><button className="text-button" onClick={() => app.removeApi(api.id)}>Remove</button></>}
       </div>
       <p className="intro">{api.about}</p>
       <table className="endpoints"><thead><tr><th scope="col">Endpoint</th><th scope="col">What it does</th></tr></thead>
@@ -91,7 +95,7 @@ const Fields = ({ rows }: { rows: Field[] }) => (
   <dl className="fields">{rows.map((f) => <div key={f.name}><dt><code>{f.name}</code>{f.required && <em>required</em>}</dt><dd><small>{f.type}</small>{f.about && <p>{f.about}</p>}</dd></div>)}</dl>
 );
 
-function OperationView({ op, home, server, servers, sent, onSend, onServer }: { op: Operation; home: string; server: string; servers: string[]; sent: Sent[]; onSend: (s: Sent) => void; onServer: (s: string) => void }) {
+function OperationView({ op, home, link, server, servers, sent, onSend, onServer }: { op: Operation; home: string; /** Markdown that shows this endpoint in a page of any team. */ link: string; server: string; servers: string[]; sent: Sent[]; onSend: (s: Sent) => void; onServer: (s: string) => void }) {
   const { notify } = useApp();
   const last = sent.find((s) => s.op.id === op.id);
   const [values, setValues] = useState<Record<string, string>>(() => last?.values ?? Object.fromEntries(op.params.map((q) => [keyOf(q), q.example])));
@@ -119,7 +123,7 @@ function OperationView({ op, home, server, servers, sent, onSend, onServer }: { 
       <div className="api-doc">
         <a className="back" href={home}>All endpoints</a>
         <h1>{op.summary}</h1>
-        <p className="address"><Method name={op.method} /><code>{op.path}</code></p>
+        <p className="address"><Method name={op.method} /><code>{op.path}</code><button className="text-button" onClick={() => void copy(link)}>Copy for a page</button></p>
         {op.about && <p className="intro">{op.about}</p>}
         <p className="hint">{op.secured ? 'Needs a token. It acts as the person who created it.' : 'Works without signing in.'}</p>
         {!!op.params.length && <section><h2>Parameters</h2><Fields rows={op.params.map((q) => ({ name: q.name, type: `${q.type}, in ${q.in}`, required: q.required, about: q.about }))} /></section>}
@@ -163,14 +167,26 @@ export function ImportDialog({ team, onClose }: { team: Team; onClose: () => voi
   const [level, setLevel] = useState<Visibility>('team');
   const [text, setText] = useState('');
   const [error, setError] = useState('');
+  /** The file being read. Closing the dialog, choosing another file or typing stops it from being added. */
+  const reading = useRef<File>(undefined);
+  useEffect(() => () => { reading.current = undefined; }, []);
+  const read = async (file?: File) => {
+    reading.current = file;
+    setError('');
+    if (!file) return;
+    if (file.size > MAX_SPEC) return setError('This file is over 1 MB. Split it into smaller specifications.');
+    const source = await file.text().catch(() => undefined);
+    if (reading.current !== file) return;
+    if (source === undefined) setError('This file could not be read. Try again.'); else load(source);
+  };
   const load = (source: string) => {
     try { const api = addApi(source, team, level); notify(`Imported ${plural(api.operations.length)} into ${team.name}`); onClose(); go(`/reference/${api.id}`); } catch (e) { setError(e instanceof RangeError ? 'This specification is nested too deeply to show.' : (e as Error).message); }
   };
   return (
     <Dialog title={`Add an API to ${team.name}`} onClose={onClose}>
       <label className="field">Who can read it<select value={level} onChange={(e) => setLevel(e.target.value as Visibility)}>{(Object.keys(levels) as Visibility[]).filter((l) => canPublish(l, team)).map((l) => <option key={l} value={l}>{l === 'team' ? `Everyone in ${team.name}` : levels[l].label}</option>)}</select></label>
-      <label className="field">OpenAPI file, in JSON<input type="file" accept=".json,application/json" onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; if (f.size > MAX_SPEC) return setError('This file is over 1 MB. Split it into smaller specifications.'); load(await f.text()); }} /></label>
-      <label className="field">Or paste it here<textarea rows={8} value={text} spellCheck={false} placeholder='{ "openapi": "3.1.0", … }' onChange={(e) => { setText(e.target.value); setError(''); }} /></label>
+      <label className="field">OpenAPI file, in JSON<input type="file" accept=".json,application/json" onChange={(e) => void read(e.target.files?.[0])} /></label>
+      <label className="field">Or paste it here<textarea rows={8} value={text} spellCheck={false} placeholder='{ "openapi": "3.1.0", … }' onChange={(e) => { reading.current = undefined; setText(e.target.value); setError(''); }} /></label>
       {error && <p className="errors" role="alert">{error}</p>}
       <p className="hint">Read in your browser and kept until you reload. References to other files are ignored.</p>
       <footer><button className="button" onClick={onClose}>Cancel</button><MainButton text="Import" disabled={!text.trim()} onClick={() => load(text)} /></footer>

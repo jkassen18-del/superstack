@@ -5,11 +5,11 @@ import { blocks, templates } from '../src/web/blocks';
 import { curve, drift, edgesOf, layout, linkTitles } from '../src/web/graph';
 import { CORNER } from '../src/web/GraphView';
 import { headings, Markdown, safeHref } from '../src/web/markdown';
-import { pages, teams, type Page, type Role, type Visibility } from '../src/web/sample';
+import { me, pages, teams, type Page, type Role, type Visibility } from '../src/web/sample';
 import { Endpoint } from '../src/web/ApiView';
 import { website } from '../src/web/website';
 import { sampleSpec } from '../src/web/api-sample';
-import { canEdit, canRead, newApi, startApis, StoreProvider } from '../src/web/state';
+import { apiAccess, canEdit, canRead, newApi, startApis, StoreProvider } from '../src/web/state';
 import { at, parseRoute } from '../src/web/address';
 import { files } from '../src/web/files';
 import { parse } from '../src/web/parse';
@@ -163,8 +163,25 @@ describe('team APIs', () => {
     expect(at('GET /claims')).toContain('/a/expenses-');
   });
 
-  it('finds an endpoint of another team that the reader can open', () => {
-    expect(inApp(<Endpoint value="GET /health" home="finance" />)).toContain('/a/superstack-');
+  it('opens only an API of the page\'s own team, unless the author names another', () => {
+    const at = (value: string, home = 'finance') => inApp(<Endpoint value={value} home={home} />);
+    expect(at('GET /health', 'engineering')).toContain('/a/superstack-');
+    expect(at('GET /health in superstack')).toContain('/a/superstack-');
+    const missing = at('GET /health').replace('GET /health', '');
+    for (const value of ['GET /health in nowhere', 'GET /health of superstack', 'GET /health superstack', 'GET /health in superstack now', 'GET /health in', 'GET /runs in payroll']) expect(at(value).replace(value, '')).toBe(missing);
+  });
+
+  it('changes access to an API only for the people who may', () => {
+    const base = startApis.find((api) => api.id === 'deploys')!, as = (role: Role) => ({ ...team('engineering'), role });
+    const to = (role: Role, visibility: Visibility, from: Partial<typeof base> = {}) => () => apiAccess({ ...base, ...from }, as(role), { visibility, shares: ['Tomas Varga'] });
+    for (const role of ['viewer', 'none'] as const) for (const level of ['public', 'company', 'team', 'private'] as const) expect(to(role, level)).toThrow(/cannot change/);
+    expect(to('editor', 'company')()).toMatchObject({ id: 'deploys', visibility: 'company', shares: ['Tomas Varga'] });
+    expect(to('editor', 'public')).toThrow(/Only a team owner/);
+    expect(to('owner', 'public')().visibility).toBe('public');
+    expect(to('editor', 'company', { visibility: 'public' })).toThrow(/cannot change/);
+    expect(to('owner', 'private')).toThrow(/Only the author/);
+    expect(to('owner', 'team', { visibility: 'private' })).toThrow(/cannot change/);
+    expect(to('editor', 'private', { author: me })().visibility).toBe('private');
   });
 });
 
