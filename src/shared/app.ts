@@ -1,24 +1,44 @@
 import { Hono, type Context } from 'hono';
 import { secureHeaders } from 'hono/secure-headers';
 import { CLAIM, cookie, FRESH, PATHS, SESSION, signIn, type Settings } from './auth';
+import { HOSTS, outside as fetched, type Outside } from './clients';
+import { connectApi, discovery, tokenApi } from './connect-api';
+import { connections, through } from './connections';
 import { content } from './content';
-import { during, members, reasonFor, type Members, type Person } from './members';
+import { filesApi } from './files';
+import { mcpApi } from './mcp';
+import { during, members, reasonFor, sessionGone, type Members, type Person } from './members';
+import { BUDGET, memory, MOST } from './pace';
 import { pagesApi, type Reads } from './pages-api';
-import type { Db } from './ports';
+import type { Db, FileStore, Pace } from './ports';
 import { Refusal } from './refusal';
 
 /** What a deployment provides. Without a database, an address or a long secret, only `/health` answers. */
 export interface Services extends Partial<Settings> {
   db?: Db;
+  /** Where files go. Without it, pages hold text only. */
+  files?: FileStore;
+  /** Counts requests. Without it, each process counts in its own memory. */
+  pace?: Pace;
   /** Allows making the first admin. Remove it afterwards. */
   setup?: string;
-  /** The network address of the caller, from a header that the caller cannot set. */
+  /** The network address of the caller, from a header that the caller cannot set. Without it, all visitors share one limit. */
   caller?: (request: Request) => string | undefined;
+  /** The hosts whose assistants people may connect. An empty list turns this off. */
+  assistants?: readonly string[];
+  /** Whether something makes backups. Admins are told when nothing does. */
+  backups?: boolean;
+  /** Bytes for all files together. */
+  room?: number;
+  /** Lets only admins in, to check who has access after a restore. */
+  closed?: boolean;
+  /** Reads the public document of an assistant. */
+  outside?: Outside;
 }
 
 /** What needs no session, or only reads. A change by a signed-in person with one of these is a type error: use `signedIn`. */
 type People = Pick<Members, 'active' | 'attempt' | 'spent' | 'tidy' | 'open' | 'recover' | 'setup' | 'claimed' | 'destination' | 'finish' | 'keepSession' | 'passkeys' | 'codesLeft' | 'invitations'>;
-type Pages = Reads & Pick<ReturnType<typeof content>, 'accounts'>;
+type Pages = Reads & Pick<ReturnType<typeof content>, 'accounts' | 'backups' | 'assistantDrafts' | 'assistantDraft' | 'assistantCall'>;
 
 const MAX_JSON = 64 * 1024;
 type Input = Record<string, unknown>;
@@ -46,49 +66,65 @@ async function read(request: Request, most: number) {
 }
 const text = (value: unknown) => { if (typeof value !== 'string' || value.length > 1000) throw new Refusal(422, 'Something is missing or too long.'); return value; };
 
-export function createApp({ db, origin, secret, setup, caller }: Services = {}) {
-  const app = new Hono().basePath('/api');
+export function createApp({ db, files, origin, secret, setup, caller, pace = memory(), assistants = HOSTS, outside = fetched, backups = false, room, closed = false }: Services = {}) {
+  const all = new Hono(), app = all.basePath('/api');
   const headers = secureHeaders({
     contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
     strictTransportSecurity: 'max-age=31536000',
   });
-  app.use(headers);
+  all.use(headers);
   // Answers depend on who asks, so nothing may keep them (T9).
-  app.use(async (c, next) => { await next(); c.header('Cache-Control', 'no-store'); });
-  app.notFound((c) => c.json({ error: 'Not found.' }, 404));
+  all.use(async (c, next) => { await next(); c.header('Cache-Control', 'no-store'); });
+  all.notFound((c) => c.json({ error: 'Not found.' }, 404));
   /** The session that a request started with. */
   const started = new WeakMap<Context, { account: string; session: string }>();
-  app.onError(async (e, c) => {
+  all.onError(async (e, c) => {
     const by = started.get(c);
-    if (by && e instanceof Refusal) e = await reasonFor(db!, by.account, by.session, e).catch((fault: Error) => fault);
+    if (by && e instanceof Refusal) e = await reasonFor(db!, sessionGone(by.account, by.session), e).catch((fault: Error) => fault);
+    if (e instanceof Refusal && e.code === 'slow') c.header('Retry-After', '60');
     if (e instanceof Refusal) return c.json({ error: e.message, ...(e.code && { code: e.code }) }, e.status);
     // The cause goes to the log of the server only.
     console.error(e);
     return c.json({ error: 'Something went wrong. Try again.' }, 500);
   });
   app.get('/health', (c) => c.json({ status: 'ok' }));
-  if (!db || !origin || !secret || secret.length < 32) return app;
+  if (!db || !origin || !secret || secret.length < 32) return all;
 
-  const site = new URL(origin).origin, people: People = members(db), store: Pages = content(db), auth = signIn(db, people, { origin, secret });
+  const site = new URL(origin).origin, people: People = members(db), contents = (on: Db) => content(on, undefined, undefined, room), store: Pages = contents(db), auth = signIn(db, people, { origin, secret });
+  const hold = async (kind: keyof typeof MOST, who: string) => { if (!(await pace.take(`${kind}:${who}`, BUDGET / MOST[kind]))) throw new Refusal(429, 'Too many requests. Wait a minute and try again.', 'slow'); };
+  const place = (c: Context) => network(caller?.(c.req.raw));
+  // This runs before anything reads the database, so a flood does not use up its daily allowance (T26).
+  // Many people reach their assistant through a few addresses, so a request with a token counts like one with a session.
+  // A session or a token that is not valid counts for a visitor too, when it turns out so.
+  all.use(async (c, next) => { await hold(cookie(c.req.raw.headers, SESSION) || (c.req.path === '/api/mcp' && c.req.header('authorization')) || c.req.path === '/api/token' ? 'network' : 'visitor', place(c)); await next(); });
+  const stranger = (c: Context) => hold('visitor', place(c));
   /** `most` attempts in ten minutes for one network. The secret keeps the stored key from being turned back into an address. */
-  const from = (c: Context, kind: string) => `${secret}:${kind}:${network(caller?.(c.req.raw))}`;
+  const from = (c: Context, kind: string) => `${secret}:${kind}:${place(c)}`;
   const limit = async (c: Context, kind: string, most: number) => people.attempt(from(c, kind), most, 600);
-  /** The session of this request, with the account as it is now. */
-  async function session(c: Context): Promise<{ person: Person; id: string; fresh: boolean } | undefined> {
+  /** The session of this request, with the account as it is now. Counts the request for the person, or a search for the network. */
+  async function session(c: Context) {
+    const now = await current(c), search = /^\/api\/(search|people|links|endpoints)$/.test(c.req.path);
+    if (now || search) await hold(search ? 'search' : ['GET', 'HEAD'].includes(c.req.method) ? 'person' : 'change', now?.person.id ?? place(c));
+    return now;
+  }
+  async function current(c: Context): Promise<{ person: Person; id: string; fresh: boolean } | undefined> {
     if (!cookie(c.req.raw.headers, SESSION)) return undefined;
     const found = await auth.api.getSession({ headers: c.req.raw.headers, query: { disableRefresh: true } });
     const person = found && await people.active(found.user.id);
+    if (!person) await stranger(c);
     return person ? { person, id: found.session.id, fresh: Date.now() - new Date(found.session.createdAt).getTime() < FRESH * 1000 } : undefined;
   }
+  const check = (person?: Person) => { if (closed && !person?.admin) throw new Refusal(503, 'This site is closed while an admin checks it. Try again later.', 'closed'); };
   async function signedIn(c: Context, fresh = false) {
     const now = await session(c);
+    if (now) check(now.person);
     if (!now) throw new Refusal(401, 'Sign in first.', 'sign-in');
     started.set(c, { account: now.person.id, session: now.id });
     // A session left open on a shared computer must not be enough to add a way in (T14).
     if (fresh && !now.fresh) throw new Refusal(403, 'Confirm with your passkey first.', 'confirm');
     // Writes go through these two, which stop when the session ends.
     const mine = during(db!, now.person.id, now.id);
-    return { ...now, people: members(mine), store: content(mine) };
+    return { ...now, people: members(mine), store: contents(mine), connections: connections(mine, resource) };
   }
   async function body(c: Context, most = MAX_JSON): Promise<Input> {
     if (!/^application\/json\b/i.test(c.req.header('content-type') ?? '')) throw new Refusal(422, 'Send JSON.');
@@ -97,6 +133,20 @@ export function createApp({ db, origin, secret, setup, caller }: Services = {}) 
     try { value = JSON.parse(raw); } catch { throw new Refusal(422, 'Send JSON.'); }
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Refusal(422, 'Send JSON.');
     return value as Input;
+  }
+  const resource = `${site}/api/mcp`, tokens = connections(db, resource);
+  const connect = {
+    site, resource, hosts: assistants, outside, tokens, read, body, stranger,
+    member: async (c: Context, fresh?: boolean) => { const now = await signedIn(c, fresh); return { who: now.person.id, connections: now.connections }; },
+  };
+  // An assistant cannot check who has access.
+  if (assistants.length && !closed) {
+    discovery(all, connect);
+    tokenApi(app, connect);
+    mcpApi(app, {
+      site, metadata: `${site}/.well-known/oauth-protected-resource/api/mcp`, reads: store, bearer: tokens.bearer, writes: (by) => contents(through(db, by)), read, hold, stranger,
+      count: (who, most) => people.attempt(`assistant:${who}`, most, 86_400),
+    });
   }
   const claim = (c: Context, value: string) => { c.header('Set-Cookie', `${CLAIM}=${value}; Path=/; Max-Age=${value ? 600 : 0}; HttpOnly; Secure; SameSite=Strict`, { append: true }); };
 
@@ -188,6 +238,7 @@ export function createApp({ db, origin, secret, setup, caller }: Services = {}) 
   });
   app.delete('/invitations/:id', async (c) => { const now = await signedIn(c); await now.people.withdraw(now.person.id, c.req.param('id')); return c.json({ ok: true }); });
   app.get('/accounts', async (c) => c.json({ accounts: await store.accounts((await signedIn(c)).person.id) }));
+  app.get('/backups', async (c) => c.json({ on: backups, ...await store.backups((await signedIn(c)).person.id) }));
   app.post('/accounts/:id/reset', async (c) => { const now = await signedIn(c, true); return c.json(await now.people.reset(now.person.id, c.req.param('id')), 201); });
   app.patch('/accounts/:id', async (c) => {
     const now = await signedIn(c, true), { disabled, admin } = await body(c), id = c.req.param('id');
@@ -196,10 +247,13 @@ export function createApp({ db, origin, secret, setup, caller }: Services = {}) 
     else await now.store.setAdmin(now.person.id, id, admin as boolean);
     return c.json({ ok: true });
   });
-  pagesApi(app, store, {
-    viewer: async (c) => (await session(c))?.person.id ?? null,
-    member: async (c, fresh) => { const now = await signedIn(c, fresh); return { who: now.person.id, store: now.store }; },
+  const asks = {
+    viewer: async (c: Context) => { const person = (await session(c))?.person; check(person); return person?.id ?? null; },
+    member: async (c: Context, fresh?: boolean) => { const now = await signedIn(c, fresh); return { who: now.person.id, store: now.store }; },
     body,
-  });
-  return app;
+  };
+  if (assistants.length && !closed) connectApi(app, connect);
+  pagesApi(app, store, asks, files);
+  filesApi(app, store, asks, files);
+  return all;
 }

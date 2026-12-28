@@ -218,6 +218,8 @@ describe('recovery', () => {
     const { b, key } = await firstAdmin(), { codes } = (await b.send('POST', '/account/codes')).body as { codes: string[] };
     expect(new Set(codes).size).toBe(8);
     expect(codes[0]).toMatch(/^[a-z0-9]{4}(-[a-z0-9]{4}){3}$/);
+    // An assistant that someone may have connected with the lost passkey.
+    await db.batch([{ sql: "INSERT INTO connections (id, account, client, name, drafts, created, expires) SELECT 'c', id, 'https://claude.ai/x', 'Claude', 1, '', '9' FROM accounts" }]);
     const lost = browser('192.0.2.80');
     expect((await lost.send('POST', '/recover', { email: 'ben@example.com', code: codes[0] })).status).toBe(404);
     expect((await lost.send('POST', '/recover', { email: 'Ana@Example.com', code: codes[0].toUpperCase().replaceAll('-', ' ') })).status).toBe(200);
@@ -227,6 +229,7 @@ describe('recovery', () => {
     expect((await lost.register(fresh)).status).toBe(200);
     expect((await lost.me()).admin).toBe(true);
     expect(await b.me()).toBeNull();
+    expect(await db.query('SELECT 1 FROM connections')).toEqual([]);
     expect((await browser('192.0.2.81').signIn(key)).status).toBe(401);
     expect((await browser('192.0.2.82').send('POST', '/recover', { email: 'ana@example.com', code: codes[0] })).status).toBe(404);
     // The other codes may be in the same wrong hands, so they end too.

@@ -1,8 +1,8 @@
 import { Fragment, Slice, type Mark, type Node } from 'prosemirror-model';
 import { kinds } from './chart';
 import { closedOff, schema, toNodes } from './doc';
-import { COLOURS, safeHref, type Colour } from './inline';
-import { MAX_CELLS, MAX_DEPTH, widest } from './parse';
+import { COLOURS, safeHref, type Colour } from '../shared/inline';
+import { EMBEDS, fileIn, MAX_CELLS, MAX_DEPTH, widest } from '../shared/parse';
 
 /**
  * Turns copied web content into editor blocks. It reads an inert document and builds new blocks from an allow-list,
@@ -115,7 +115,7 @@ export function rebuilt(given: Fragment, depth = 0): Fragment {
     chart: (a) => ({ kind: one(a.kind, kinds, 'bar'), title: line(a.title) }),
     details: (a) => ({ summary: line(a.summary) }),
     diagram: (a) => ({ title: line(a.title), text: full(a.text) }),
-    embed: (a) => ({ kind: one(a.kind, ['video', 'api'], 'video'), value: line(a.value) }),
+    embed: (a) => ({ kind: one(a.kind, EMBEDS, 'video'), value: line(a.value) }),
     raw: (a) => ({ text: full(a.text) }),
     status: (a) => ({ label: line(a.label), colour: one(a.colour, COLOURS, 'grey' as Colour) }),
     page: (a) => ({ title: line(a.title), label: line(a.label) }),
@@ -153,7 +153,7 @@ export function plainOf(given: Fragment): string {
     if (n.type === N.list) return n.children.map((item, k) => `${n.attrs.kind === 'numbers' ? `${k + 1}.` : n.attrs.kind === 'checks' ? `[${item.attrs.done ? 'x' : ' '}]` : '-'} ${words(item)}`).join('\n');
     if (n.type === N.table) return n.children.map((r) => r.children.map(words).join('\t')).join('\n');
     if (n.isTextblock) return words(n);
-    return [n.attrs.summary ?? n.attrs.title, n.attrs.text ?? n.attrs.value, plainOf(n.content)].filter(Boolean).join('\n');
+    return [n.attrs.summary ?? n.attrs.title, n.attrs.text ?? (n.attrs.value && fileIn(n.attrs.value).words), plainOf(n.content)].filter(Boolean).join('\n');
   });
   return given.firstChild?.isInline ? out.join('') : out.join('\n\n').trimEnd();
 }

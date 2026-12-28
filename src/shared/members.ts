@@ -42,34 +42,35 @@ export interface Passkey { id: string; name: string | null; created: string | nu
 
 const signedOut = () => new Refusal(401, 'Sign in first.', 'sign-in');
 /** The condition that a session is gone, has expired or belongs to a disabled account. */
-const gone = (account: string, session: string): Required<Statement> => ({
+export const sessionGone = (account: string, session: string): Required<Statement> => ({
   sql: 'NOT EXISTS (SELECT 1 FROM sessions s JOIN accounts x ON x.id = s.account WHERE s.id = ? AND s.account = ? AND s.expires > ? AND x.disabled = 0)',
   params: [session, account, new Date().toISOString()],
 });
 /** The answer to a request that failed with `reason`. Once its session has ended, the reason itself could tell something. */
-export async function reasonFor<T>(db: Db, account: string, session: string, reason: T): Promise<T | Refusal> {
-  const { sql, params } = gone(account, session);
-  return (await db.query(`SELECT 1 WHERE ${sql}`, params)).length ? signedOut() : reason;
+export async function reasonFor<T>(db: Db, ended: Required<Statement>, reason: T): Promise<T | Refusal> {
+  return (await db.query(`SELECT 1 WHERE ${ended.sql}`, ended.params)).length ? signedOut() : reason;
 }
-
 /**
- * The database for the writes of one session. A request can wait for its body long after its session was checked, and a reset
- * may happen meanwhile. So every transaction starts by looking for the session: without it, the first statement breaks a
+ * The database for writes that stop once `ended` is true. A request can wait for its body long after it was checked, and a
+ * reset may happen meanwhile. So every transaction starts by looking again: once it has ended, the first statement breaks a
  * NOT NULL rule, which undoes the whole transaction.
  */
-export function during(db: Db, account: string, session: string): Db {
+export function until(db: Db, ended: () => Required<Statement>): Db {
   return {
+    dialect: db.dialect,
     query: (sql, params) => db.query(sql, params),
     async batch(statements) {
-      const { sql, params } = gone(account, session);
+      const { sql, params } = ended();
       try {
         return (await db.batch([{ sql: `INSERT INTO notices (account, entry) SELECT NULL, NULL WHERE ${sql}`, params }, ...statements])).slice(1);
       } catch (e) {
-        throw await reasonFor(db, account, session, e);
+        throw await reasonFor(db, ended(), e);
       }
     },
   };
 }
+/** The database for the writes of one session. */
+export const during = (db: Db, account: string, session: string) => until(db, () => sessionGone(account, session));
 
 export function members(db: Db, clock = () => Date.now(), newId = () => crypto.randomUUID().replaceAll('-', '')) {
   const time = (later = 0) => new Date(clock() + later).toISOString();
@@ -220,7 +221,7 @@ export function members(db: Db, clock = () => Date.now(), newId = () => crypto.r
           params: [now, stamp, invitation, hashed, now, account],
         },
         { sql: `INSERT INTO accounts (id, name, kind, admin, email, email_verified, created, updated) SELECT ?, i.name, i.kind, i.admin, i.email, 0, ?, ? ${from} AND i.account IS NULL`, params: [account, now, now, invitation, stamp] },
-        ...['passkeys', 'sessions', 'codes'].map((table) => ({ sql: `DELETE FROM ${table} WHERE account = ? AND ${mine.sql}`, params: [account, ...mine.params] })),
+        ...['passkeys', 'sessions', 'codes', 'connections'].map((table) => ({ sql: `DELETE FROM ${table} WHERE account = ? AND ${mine.sql}`, params: [account, ...mine.params] })),
         { sql: `DELETE FROM invitations WHERE (account = ? OR actor = ?) AND used IS NULL AND ${mine.sql}`, params: [account, account, ...mine.params] },
         save(account, passkey, mine),
         { sql: `INSERT INTO audit (id, at, actor, action, subject) SELECT ?, ?, ?, CASE WHEN i.account IS NULL THEN 'account.join' ELSE 'account.passkeys' END, ? ${from}`, params: [entry, now, account, account, invitation, stamp] },
@@ -305,7 +306,11 @@ export function members(db: Db, clock = () => Date.now(), newId = () => crypto.r
       const now = time();
       await db.batch([
         { sql: 'DELETE FROM attempts WHERE resets < ?', params: [now] }, { sql: 'DELETE FROM challenges WHERE expires < ?', params: [now] },
-        { sql: 'DELETE FROM sessions WHERE expires < ?', params: [now] }, { sql: 'DELETE FROM invitations WHERE expires < ?', params: [time(-30 * DAY)] },
+        { sql: 'DELETE FROM sessions WHERE expires < ?', params: [now] }, { sql: 'DELETE FROM connections WHERE expires < ?', params: [now] },
+        // A refresh token this old would have expired by itself.
+        { sql: 'DELETE FROM spent WHERE at < ?', params: [time(-30 * DAY)] }, { sql: 'DELETE FROM invitations WHERE expires < ?', params: [time(-30 * DAY)] },
+        // What assistants read is worth knowing for a while only (T38). Who connected one, and what it changed, stays.
+        { sql: "DELETE FROM audit WHERE at < ? AND action LIKE 'assistant.%' AND action NOT IN ('assistant.connect', 'assistant.disconnect', 'assistant.create', 'assistant.update')", params: [time(-90 * DAY)] },
       ]);
     },
   };

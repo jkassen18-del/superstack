@@ -1,0 +1,9 @@
+.git
+.wrangler
+node_modules
+dist
+build
+data
+*.env
+.env*
+.dev.vars*

@@ -1,27 +1,6 @@
-export interface Edge { from: string; to: string }
+import type { Edge } from '../shared/answers';
+
 export interface Point { id: string; group: string; x: number; y: number }
-
-const LINK = /\[\[([^[\]|\n]+)(?:\|[^\]\n]+)?\]\]/g;
-
-/** Titles used in `[[wiki links]]`, in order, without repeats. */
-export const linkTitles = (body: string) =>
-  [...new Set([...body.matchAll(LINK)].map((m) => m[1].trim()))];
-
-export function edgesOf(pages: readonly { id: string; title: string; body: string }[]): Edge[] {
-  const byTitle = new Map(pages.map((page) => [page.title.toLowerCase(), page.id]));
-  const seen = new Set<string>();
-  const edges: Edge[] = [];
-  for (const page of pages) {
-    for (const title of linkTitles(page.body)) {
-      const to = byTitle.get(title.toLowerCase());
-      if (!to || to === page.id) continue;
-      const key = [page.id, to].sort().join(' ');
-      if (!seen.has(key)) { seen.add(key); edges.push({ from: page.id, to }); }
-    }
-  }
-  return edges;
-}
-
 export interface Node { id: string; group: string; /** Width in pixels kept clear for the label. */ room?: number }
 
 const TOP = 14, BOTTOM = 32, ROW = 36;
@@ -100,6 +79,3 @@ export const drift = (index: number, seconds: number): [x: number, y: number] =>
   Math.sin(seconds * (0.45 + (index % 5) * 0.05) + index * 2.4) * 4,
   Math.cos(seconds * (0.38 + (index % 7) * 0.04) + index * 1.7) * 4,
 ];
-
-/** The first sentence or two of a page, as plain text. */
-export const lead = (page: { body: string }) => (page.body.split('\n').find((l) => /^[A-Z]/.test(l)) ?? '').replace(/\[\[([^\]|]+\|)?([^\]]+)\]\]/g, '$2').replace(/\{status:[^}]*\}|[*`]/g, '');

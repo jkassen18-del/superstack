@@ -9,11 +9,14 @@ import { useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { blocks, matching, type Block } from './blocks';
 import { kinds } from './chart';
-import { beside, holder, insert, kindAt, keys, linkAt, outside, removeHolder, rules, tableAt, tableEdits, TEXT, turn, type Kind } from './commands';
-import { closedOff, schema, toDoc, write, writeNode } from './doc';
-import { COLOURS, safeHref } from './inline';
+import { beside, holder, insert, place as put, kindAt, keys, linkAt, outside, removeHolder, rules, tableAt, tableEdits, TEXT, turn, type Kind } from './commands';
+import { closedOff, schema, toDoc, toNodes, write, writeNode } from './doc';
+import { fileIn, type Embed } from '../shared/parse';
+import { COLOURS, safeHref } from '../shared/inline';
 import { Menu, step } from './Menu';
+import { ACCEPTS, pickFiles } from './upload';
 import { cleaned, fromHtml, fromText, plainOf, sliceFor, tooBig } from './paste';
+import type { FileKind } from '../shared/files';
 
 const N = schema.nodes, M = schema.marks;
 
@@ -67,7 +70,10 @@ function Controls({ part, preview }: { part: Part; preview: (markdown: string) =
       {open && <textarea aria-label="Diagram text" value={attrs.text} rows={Math.min(14, attrs.text.split('\n').length + 1)} spellCheck={false} onChange={(e) => part.set({ text: e.target.value })} />}
       {shown(writeNode(node))}
     </>;
-    case N.embed: return <><div className="fields">{attrs.kind === 'api' ? field('API endpoint', 'value', 'GET /pages/{id}') : field('Video title', 'value')}</div>{shown(writeNode(node))}</>;
+    case N.embed: {
+      const { id } = fileIn(attrs.value), label = { image: 'What the image shows, for people who cannot see it', video: 'Title', file: 'Name', api: '' }[attrs.kind as Embed];
+      return <><div className="fields">{id ? <label><span>{label}</span><input value={attrs.value.slice(id.length + 1)} maxLength={300} onChange={(e) => part.set({ value: `${id} ${e.target.value}` })} /></label> : field(attrs.kind === 'api' ? 'API endpoint' : 'Title', 'value')}</div>{shown(writeNode(node))}</>;
+    }
     default: return <><p className="hint">This part can only be changed in Markdown.</p><pre>{attrs.text}</pre></>;
   }
 }
@@ -82,6 +88,18 @@ const prompts = new Plugin({
       return DecorationSet.create(doc, [Decoration.node($from.before(), $from.after(), { class: 'empty', 'data-say': say })]);
     },
   },
+});
+/** Marks where a file will appear while it is on its way. The mark moves with the text around it. */
+const waiting: Plugin<DecorationSet> = new Plugin<DecorationSet>({
+  state: {
+    init: () => DecorationSet.empty,
+    apply(tr, set) {
+      const { add, drop } = (tr.getMeta(waiting) ?? {}) as { add?: { pos: number; id: object; name: string }; drop?: object }, next = set.map(tr.mapping, tr.doc);
+      if (add) return next.add(tr.doc, [Decoration.widget(add.pos, () => { const el = document.createElement('span'); el.className = 'arriving'; el.textContent = `Uploading ${add.name}`; return el; }, { id: add.id })]);
+      return drop ? next.remove(next.find(undefined, undefined, (x) => x.id === drop)) : next;
+    },
+  },
+  props: { decorations(state) { return waiting.getState(state); } },
 });
 /** There is always a line to type on at the end, also inside an expandable block. */
 const room = new Plugin({
@@ -98,20 +116,38 @@ const room = new Plugin({
 interface Open { kind: 'block' | 'page'; from?: number; query: string; at: number; x: number; y: number; up?: boolean }
 interface Choice { name: string; about: string; block?: Block }
 
-export function VisualEditor({ body, onChange, preview, titles, onReady }: { body: string; onChange: (markdown: string) => void; preview: (markdown: string) => ReactNode; titles: string[]; /** Called with the text once it can be typed in. */ onReady?: (text: HTMLElement) => void }) {
+export function VisualEditor({ body, onChange, preview, titles, upload, onReady }: { body: string; onChange: (markdown: string) => void; preview: (markdown: string) => ReactNode; titles: string[]; /** Sends a file, and answers with the line that shows it, or with nothing when it failed. */ upload: (file: File) => Promise<string | undefined>; /** Called with the text once it can be typed in. */ onReady?: (text: HTMLElement) => void }) {
   const box = useRef<HTMLDivElement>(null), view = useRef<EditorView>(null);
   const parts = useRef(new Map<number, Part>());
   const [, draw] = useReducer((n: number) => n + 1, 0);
   const [menu, setMenu] = useState<Open>();
   const [linking, setLinking] = useState(false);
   const [fault, setFault] = useState(false);
-  const live = useRef({ onChange, menu, found: [] as Choice[], pick: (_: Choice) => {} });
+  const live = useRef({ onChange, upload, menu, found: [] as Choice[], pick: (_: Choice) => {}, take: async (_: File[], __?: number) => {} });
 
   const found: Choice[] = !menu ? [] : menu.kind === 'block' ? matching(menu.query).map((b) => ({ name: b.name, about: b.about, block: b }))
     : titles.filter((t) => t.toLowerCase().includes(menu.query.toLowerCase())).slice(0, 8).map((t) => ({ name: t, about: 'Page' }));
+  /** Uploads files, one after the other, and puts each where the text was when it started. */
+  const take = async (files: File[], at?: number) => {
+    const started = files.map((file) => ({ file, id: {} })), v = view.current!;
+    for (const { file, id } of started) v.dispatch(v.state.tr.setMeta(waiting, { add: { pos: at ?? v.state.selection.to, id, name: file.name } }));
+    for (const { file, id } of started) {
+      const line = await live.current.upload(file);
+      // The editor may be closed by now. The file is then deleted after a day.
+      if (view.current !== v) return;
+      const spot = waiting.getState(v.state)!.find(undefined, undefined, (x) => x.id === id)[0], tr = v.state.tr.setMeta(waiting, { drop: id });
+      if (line && spot) put(tr, spot.from, toNodes(line));
+      v.dispatch(tr);
+    }
+  };
+  const choose = async (kind: FileKind) => { const files = await pickFiles(ACCEPTS[kind]); if (view.current && files.length) await take(files); };
   const pick = (choice: Choice) => {
     const v = view.current!, from = menu?.from;
     setMenu(undefined);
+    if (choice.block?.pick) {
+      if (from !== undefined) v.dispatch(v.state.tr.delete(from, v.state.selection.to));
+      return void choose(choice.block.pick);
+    }
     if (choice.block) v.dispatch(insert(v.state, choice.block, from));
     else {
       const start = from ?? v.state.selection.from;
@@ -125,7 +161,7 @@ export function VisualEditor({ body, onChange, preview, titles, onReady }: { bod
     const up = under + 250 > area.height && top >= 256, y = up ? top - 6 : Math.max(4, Math.min(under, area.height - 60));
     return { x: Math.max(8, Math.min(at.left - area.left, area.width - 290)), y: y + el.scrollTop, up };
   };
-  live.current = { onChange, menu, found, pick };
+  live.current = { onChange, upload, menu, found, pick, take };
 
   useEffect(() => {
     const first = toDoc(body), shown = parts.current;
@@ -140,7 +176,7 @@ export function VisualEditor({ body, onChange, preview, titles, onReady }: { bod
       setMenu({ kind: slash ? 'block' : 'page', from, query: hit[1], at: 0, ...place(v, from) });
     };
     const part = (node: Node, v: EditorView, getPos: () => number | undefined) => new Part(node, v, getPos, (p, gone) => { if (gone) shown.delete(p.id); else shown.set(p.id, p); queueMicrotask(draw); });
-    const put = (v: EditorView, slice: Slice) => {
+    const drop = (v: EditorView, slice: Slice) => {
       const { $from, empty } = v.state.selection, blank = empty && [N.paragraph, N.heading, N.quote].includes($from.parent.type) && !$from.parent.content.size && !slice.openStart && slice.content.firstChild?.isBlock;
       // Blocks take the place of an empty line instead of leaving it above them.
       const tr = blank ? v.state.tr.replaceWith($from.before(), $from.after(), slice.content) : v.state.tr.replaceSelection(slice);
@@ -166,7 +202,7 @@ export function VisualEditor({ body, onChange, preview, titles, onReady }: { bod
         plugins: [
           inputRules({ rules }), keymap(keys),
           keymap({ 'Mod-z': undo, 'Mod-y': redo, 'Shift-Mod-z': redo, Backspace: undoInputRule, 'Mod-b': toggleMark(M.strong), 'Mod-i': toggleMark(M.em), 'Mod-e': toggleMark(M.code), 'Mod-k': () => { setLinking(true); return true; } }),
-          keymap(baseKeymap), history(), room, prompts,
+          keymap(baseKeymap), history(), room, prompts, waiting,
         ],
       }),
       attributes: { class: 'doc', role: 'textbox', 'aria-multiline': 'true', tabindex: '0', 'aria-label': 'Page text', spellcheck: 'true' },
@@ -208,18 +244,22 @@ export function VisualEditor({ body, onChange, preview, titles, onReady }: { bod
       transformPasted: cleaned,
       clipboardTextSerializer: (slice) => plainOf(slice.content),
       handlePaste(_, e, own) {
+        const files = [...e.clipboardData?.files ?? []];
+        // Some programs add a picture of copied text. The text is then what someone wants.
+        if (files.length && !e.clipboardData!.getData('text/plain')) { void live.current.take(files); return true; }
         const { $from, $to } = v.state.selection, slice = read(e.clipboardData, $from.parent, $from.parent.type === N.pre && $from.sameParent($to), own);
-        return slice ? put(v, slice) : false;
+        return slice ? drop(v, slice) : false;
       },
       handleDrop(_, e, own, moved) {
         if (moved) return false;
         const at = v.posAtCoords({ left: e.clientX, top: e.clientY });
-        if (!at || e.dataTransfer?.files.length) return true;
+        if (e.dataTransfer?.files.length) { void live.current.take([...e.dataTransfer.files], at?.pos); return true; }
+        if (!at) return true;
         const $at = v.state.doc.resolve(at.pos);
         v.dispatch(v.state.tr.setSelection(TextSelection.near($at)));
         const slice = read(e.dataTransfer, $at.parent, $at.parent.type === N.pre, own);
         if (!slice) return false;
-        return put(v, slice);
+        return drop(v, slice);
       },
     });
     draw();
@@ -276,6 +316,7 @@ export function VisualEditor({ body, onChange, preview, titles, onReady }: { bod
         {button('Checklist', block?.attrs.kind === 'checks', run(turn(list('checks'))))}
         {button('Quote', block?.type === N.quote, run(turn({ type: N.quote, attrs: { kind: null } })))}
         {blocks.filter((b) => ['Table', 'Status'].includes(b.name)).map((b) => <span key={b.name}>{plain(b.name, () => { v!.dispatch(insert(v!.state, b)); v!.focus(); })}</span>)}
+        {plain('Image', () => void choose('image'))}
         {plain('More blocks', openMenu)}
       </div>
       <div className="tools about" role="toolbar" aria-label="Options for the selection">

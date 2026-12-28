@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { can, LEVELS, readableBy, revisionFor, ROLES, teamsFor, type Action, type Facts, type Listing, type Role, type Standing, type Visibility } from '../src/shared/policy';
+import { APPROVED, apiFor, can, canApi, commentFor, proposalFor, LEVELS, readableBy, revisionFor, ROLES, teamsFor, type Action, type Facts, type Listing, type Role, type Standing, type Visibility } from '../src/shared/policy';
 import { sqlite } from './support/sqlite';
 
 /** Every kind of viewer, with every role and share, and combinations that should not exist but must still be refused. */
@@ -14,13 +14,14 @@ const pages = LEVELS.flatMap((visibility) => [false, true].flatMap((published) =
 type Page = (typeof pages)[number];
 
 const who = (v: Viewer): Standing => ({ id: v.id, kind: v.disabled ? 'none' : v.kind, admin: v.admin });
-const facts = (v: Viewer, p: Page, own = false, orphan = false): Facts => ({ ...p, author: own && v.id ? v.id : 'writer', role: v.role, share: v.share, orphan });
+/** Names of pages and people decide which pages are protected, and who is named as a reviewer. */
+const facts = (v: Viewer, p: Page, own = false, orphan = false): Facts => ({ ...p, guarded: own, reviewer: !own, author: own && v.id ? v.id : 'writer', role: v.role, share: v.share, orphan });
 
 it('lists in SQL exactly the pages that a single check allows', async () => {
   const db = sqlite(), run = (sql: string, ...params: (string | number | null)[]) => ({ sql, params });
   const people = viewers.filter((v) => v.id !== null), key = (p: Page) => `${p.visibility}-${p.published}-${p.draft}-${p.trashed}`;
   const page = (id: string, author: string, p: Page) => [
-    run('INSERT INTO pages (id, team, author, visibility, revision, updated, trashed, stamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', id, 'team', author, p.visibility, p.published ? 1 : null, 'now', p.trashed ? 'now' : null, ''),
+    run('INSERT INTO pages (id, team, author, visibility, revision, updated, trashed, stamp, guarded) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', id, 'team', author, p.visibility, p.published ? 1 : null, 'now', p.trashed ? 'now' : null, '', author === 'writer' ? 0 : 1),
     ...(p.draft ? [run('INSERT INTO drafts (page, title, body, account, saved) VALUES (?, ?, ?, ?, ?)', id, '', '', author, 'now')] : []),
   ];
   await db.batch([
@@ -32,24 +33,44 @@ it('lists in SQL exactly the pages that a single check allows', async () => {
     ...pages.flatMap((p) => [
       ...page(key(p), 'writer', p),
       ...people.flatMap((v) => [
+        run('INSERT INTO reviewers (page, account) VALUES (?, ?)', key(p), v.id),
         ...page(`${key(p)}/${v.id}`, v.id!, p),
         ...(v.share ? [run('INSERT INTO shares (page, account, level) VALUES (?, ?, ?)', key(p), v.id, v.share), run('INSERT INTO shares (page, account, level) VALUES (?, ?, ?)', `${key(p)}/${v.id}`, v.id, v.share)] : []),
       ]),
     ]),
   ]);
-  const forms: Record<Listing, Action> = { published: 'read', drafts: 'readDraft', history: 'history', trash: 'readTrash' };
+  const forms: Record<Listing, Action> = { published: 'read', drafts: 'readDraft', edits: 'write', reviews: 'review', history: 'history', trash: 'readTrash', left: 'transfer' };
   let compared = 0;
   for (const v of viewers) for (const [listing, action] of Object.entries(forms) as [Listing, Action][]) {
     const rule = readableBy(v.id, listing);
     const own = v.id ?? '';
+    // `writer` has no role in the team, so has left it. The viewer has left it without an active role that writes.
+    const left = !(v.kind === 'member' && !v.disabled && (v.role === 'editor' || v.role === 'owner'));
     const listed = (await db.query<{ id: string }>(`SELECT p.id FROM pages p WHERE (p.author = 'writer' OR p.author = ?) AND ${rule.sql} ORDER BY p.id`, [own, ...rule.params])).map((x) => x.id);
     const allowed = pages.flatMap((p) => [
-      ...(can(who(v), action, facts(v, p)) ? [key(p)] : []), ...(v.id !== null && can(who(v), action, facts(v, p, true)) ? [`${key(p)}/${v.id}`] : []),
+      ...(can(who(v), action, facts(v, p, false, true)) ? [key(p)] : []), ...(v.id !== null && can(who(v), action, facts(v, p, true, left)) ? [`${key(p)}/${v.id}`] : []),
     ]).sort();
     expect([v.id, listing, listed]).toEqual([v.id, listing, allowed]);
     compared += pages.length * (v.id === null ? 1 : 2);
   }
-  expect(compared).toBe((viewers.length * 2 - 1) * pages.length * 4);
+  expect(compared).toBe((viewers.length * 2 - 1) * pages.length * Object.keys(forms).length);
+});
+
+it('lists in SQL exactly the APIs that a single check allows', async () => {
+  const db = sqlite(), run = (sql: string, ...params: (string | number | null)[]) => ({ sql, params });
+  const members = viewers.filter((v) => v.id !== null && v.share !== 'edit'), apis = LEVELS.flatMap((visibility) => [false, true].map((trashed) => ({ visibility, trashed }))), key = (a: (typeof apis)[number]) => `${a.visibility}-${a.trashed}`;
+  const api = (id: string, author: string, a: (typeof apis)[number]) => run("INSERT INTO apis (id, team, author, visibility, title, release, size, source, updated, trashed, stamp) VALUES (?, 'team', ?, ?, '', '', 0, '', '', ?, '')", id, author, a.visibility, a.trashed ? 'now' : null);
+  await db.batch([
+    run(`INSERT INTO teams (id, name, color, banner) VALUES ('team', 'Team', '#000000', 'plain')`), run(`INSERT INTO accounts (id, name, kind) VALUES ('writer', 'Writer', 'member')`),
+    ...members.flatMap((v) => [run('INSERT INTO accounts (id, name, kind, admin, disabled) VALUES (?, ?, ?, ?, ?)', v.id, v.id, v.kind, v.admin ? 1 : 0, v.disabled ? 1 : 0), ...(v.role ? [run('INSERT INTO roles (team, account, role) VALUES (?, ?, ?)', 'team', v.id, v.role)] : [])]),
+    ...apis.flatMap((a) => [api(key(a), 'writer', a), ...members.flatMap((v) => [api(`${key(a)}/${v.id}`, v.id!, a), ...(v.share ? [key(a), `${key(a)}/${v.id}`].map((id) => run('INSERT INTO api_shares (api, account) VALUES (?, ?)', id, v.id)) : [])])]),
+  ]);
+  const place = (v: Viewer, a: (typeof apis)[number], own: boolean): Facts => ({ ...a, published: true, draft: false, author: own && v.id ? v.id : 'writer', role: v.role, share: v.share, orphan: false });
+  for (const v of [viewers[0], ...members]) for (const [listing, action] of [['published', 'read'], ['trash', 'restore']] as const) {
+    const rule = apiFor(v.id, listing), listed = (await db.query<{ id: string }>(`SELECT p.id FROM apis p WHERE (p.author = 'writer' OR p.author = ?) AND ${rule.sql} ORDER BY p.id`, [v.id ?? '', ...rule.params])).map((x) => x.id);
+    const allowed = apis.flatMap((a) => [...(canApi(who(v), action, place(v, a, false)) ? [key(a)] : []), ...(v.id !== null && canApi(who(v), action, place(v, a, true)) ? [`${key(a)}/${v.id}`] : [])]).sort();
+    expect([v.id, listing, listed]).toEqual([v.id, listing, allowed]);
+  }
 });
 
 /** The tables of decision 0003, written out by hand. `S` is only with a share, `A` only for the author. */
@@ -75,12 +96,40 @@ it('follows the table for reading a published page', () => {
   for (const name of ['member', 'viewer', 'admin']) expect(ask(name, 'read', 'private', { author: 'me' })).toBe(false);
 });
 
+it('opens comments to members who can read the page, and to nobody else', () => {
+  for (const name of Object.keys(people)) for (const level of LEVELS) for (const share of [undefined, 'view', 'edit'] as const) {
+    expect([name, level, share, ask(name, 'comment', level, { share })]).toEqual([name, level, share, !['anonymous', 'guest'].includes(name) && ask(name, 'read', level, { share })]);
+  }
+});
+
+it('lets members propose a change to any page they can read, and names who may approve one', () => {
+  for (const name of Object.keys(people)) for (const level of LEVELS) for (const share of [undefined, 'view', 'edit'] as const) {
+    expect([name, level, share, ask(name, 'propose', level, { share })]).toEqual([name, level, share, ask(name, 'comment', level, { share })]);
+    for (const reviewer of [false, true]) {
+      // A reviewer must still be in the team. An owner always is one. A private page has nobody to review it.
+      const may = level !== 'private' && (name === 'owner' || (reviewer && ['viewer', 'editor'].includes(name)));
+      expect([name, level, share, reviewer, ask(name, 'review', level, { share, reviewer })]).toEqual([name, level, share, reviewer, may]);
+    }
+  }
+  expect(ask('owner', 'review', 'team', { published: false })).toBe(false);
+  expect(APPROVED).not.toContain('?');
+});
+
+it('takes drafts and the way to private from a protected page, and nothing else (T55)', () => {
+  const actions: Action[] = ['read', 'comment', 'write', 'propose', 'review', 'protect', 'history', 'trash', 'move', 'shareMember', 'shareGuest', 'to:public', 'to:company', 'to:team'];
+  for (const name of Object.keys(people)) for (const level of LEVELS) for (const share of [undefined, 'edit'] as const) {
+    const guarded = { author: 'me', share, guarded: true };
+    for (const action of ['editDraft', 'readDraft', 'to:private'] as const) expect([name, level, action, ask(name, action, level, guarded)]).toEqual([name, level, action, false]);
+    for (const action of actions) expect([name, level, action, ask(name, action, level, guarded)]).toEqual([name, level, action, ask(name, action, level, { ...guarded, guarded: false })]);
+  }
+});
+
 it('follows the table for other actions', () => {
   /** Who may act on a page that is not private, and on a private page they wrote. */
   const table: [Action, string[], string[]][] = [
-    ['editDraft', ['editor', 'owner'], ['editor', 'owner']], ['readDraft', ['editor', 'owner'], ['editor', 'owner']], ['history', ['editor', 'owner'], ['editor', 'owner']], ['privateHistory', [], ['editor', 'owner']],
+    ['write', ['editor', 'owner'], ['editor', 'owner']], ['protect', ['owner'], []], ['editDraft', ['editor', 'owner'], ['editor', 'owner']], ['readDraft', ['editor', 'owner'], ['editor', 'owner']], ['history', ['editor', 'owner'], ['editor', 'owner']], ['privateHistory', [], ['editor', 'owner']],
     ['to:company', ['editor', 'owner'], ['editor', 'owner']], ['to:team', ['editor', 'owner'], ['editor', 'owner']], ['to:public', ['owner'], ['owner']], ['to:private', [], ['editor', 'owner']],
-    ['shareMember', ['editor', 'owner'], ['editor', 'owner']], ['shareGuest', ['owner'], ['owner']], ['trash', ['editor', 'owner'], ['editor', 'owner']], ['transfer', [], []],
+    ['shareMember', ['editor', 'owner'], ['editor', 'owner']], ['shareGuest', ['owner'], ['owner']], ['trash', ['editor', 'owner'], ['editor', 'owner']], ['transfer', [], []], ['move', ['editor', 'owner'], ['editor', 'owner']],
   ];
   for (const [action, open, own] of table) for (const name of Object.keys(people)) {
     for (const level of ['public', 'company', 'team'] as const) expect([action, level, name, ask(name, action, level)]).toEqual([action, level, name, open.includes(name)]);
@@ -103,7 +152,7 @@ it('gives an edit share the draft and nothing more, and never to a guest', () =>
       expect(ask('member', action, level, { share: 'view' })).toBe(false);
       expect(ask('guest', action, level, { share: 'edit' })).toBe(false);
     }
-    for (const action of ['history', 'privateHistory', 'trash', 'shareMember', 'shareGuest', 'to:public', 'to:company', 'to:team', 'to:private'] as const) expect(ask('member', action, level, { share: 'edit' })).toBe(false);
+    for (const action of ['history', 'privateHistory', 'trash', 'shareMember', 'shareGuest', 'move', 'to:public', 'to:company', 'to:team', 'to:private'] as const) expect(ask('member', action, level, { share: 'edit' })).toBe(false);
   }
 });
 
@@ -115,15 +164,15 @@ it('allows a transfer only for a private page without an active author', () => {
 });
 
 it('denies everything to an account that is disabled or gone', () => {
-  const actions: Action[] = ['read', 'readDraft', 'editDraft', 'history', 'privateHistory', 'readTrash', 'trash', 'restore', 'purge', 'shareMember', 'shareGuest', 'transfer', 'to:public', 'to:company', 'to:team', 'to:private'];
+  const actions: Action[] = ['read', 'comment', 'write', 'propose', 'review', 'protect', 'readDraft', 'editDraft', 'history', 'privateHistory', 'readTrash', 'trash', 'restore', 'purge', 'shareMember', 'shareGuest', 'transfer', 'move', 'to:public', 'to:company', 'to:team', 'to:private'];
   for (const action of actions) for (const visibility of LEVELS) for (const trashed of [false, true]) {
-    expect(can({ id: 'me', kind: 'none', admin: true }, action, { ...live, visibility, trashed, author: 'me', role: 'owner', share: 'edit', orphan: true })).toBe(false);
+    expect(can({ id: 'me', kind: 'none', admin: true }, action, { ...live, visibility, trashed, author: 'me', role: 'owner', share: 'edit', orphan: true, reviewer: true })).toBe(false);
   }
 });
 
 it('keeps values out of the SQL text', () => {
   const hostile = `x' OR '1'='1`;
-  for (const rule of [readableBy(hostile, 'published'), readableBy(hostile, 'drafts'), readableBy(hostile, 'history'), readableBy(hostile, 'trash'), revisionFor(hostile), teamsFor(hostile)]) {
+  for (const rule of [readableBy(hostile, 'published'), readableBy(hostile, 'drafts'), readableBy(hostile, 'history'), readableBy(hostile, 'trash'), readableBy(hostile, 'left'), revisionFor(hostile), teamsFor(hostile), commentFor(hostile), proposalFor(hostile), apiFor(hostile, 'published'), apiFor(hostile, 'trash')]) {
     expect(rule.sql).not.toContain(hostile);
     expect(rule.params).toContain(hostile);
     expect(rule.sql.split('?')).toHaveLength(rule.params.length + 1);

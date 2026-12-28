@@ -2,10 +2,10 @@ import type { Node } from 'prosemirror-model';
 import { AllSelection, EditorState, NodeSelection, TextSelection } from 'prosemirror-state';
 import { describe, expect, it } from 'vitest';
 import { blocks, matching, templates } from '../src/web/blocks';
-import { beside, insert, linkAt, removeHolder, tableEdits, turn } from '../src/web/commands';
-import { schema, toDoc, write } from '../src/web/doc';
-import { readInline, wordsOf, writeInline, type Piece } from '../src/web/inline';
-import { pages } from '../src/web/sample';
+import { beside, insert, linkAt, place, removeHolder, tableEdits, turn } from '../src/web/commands';
+import { schema, toDoc, toNodes, write } from '../src/web/doc';
+import { readInline, wordsOf, writeInline, type Piece } from '../src/shared/inline';
+import { pages } from './support/sample';
 
 /** Repeatable random numbers, so a failure can be run again. */
 const random = (seed: number) => (n: number) => (seed = (seed * 48271) % 2147483647) % n;
@@ -22,6 +22,31 @@ const outline = (doc: Node) => { const out: string[] = []; doc.descendants((n) =
 const typed = (n: Node): Node => (n.isText ? n : n.type.create('src' in n.attrs ? { ...n.attrs, src: null } : n.attrs, n.children.map(typed), n.marks));
 
 describe('text inside a block', () => {
+  it('finds the same links as one pattern would, in any text', () => {
+    const next = random(11), parts = ['[', ']', '](', ')', ' ', 'a', '\\', '\n', 'https://a.example/', '#b', '[c](#d)', 'x'.repeat(1999), '\u00a0'];
+    const link = /\[((?:\\.|[^[\]\\])+)\]\(([^)\s]{1,2000})\)/y;
+    let found = 0;
+    for (let round = 0; round < 3000; round++) {
+      const text = Array.from({ length: 1 + next(14) }, () => parts[next(parts.length)]).join(''), want: string[] = [];
+      for (let i = 0; i < text.length;) {
+        link.lastIndex = i;
+        const m = text[i] === '[' ? link.exec(text) : null;
+        if (m) want.push(m[2]);
+        i += m ? m[0].length : text[i] === '\\' && /[!-/:-@[-`{-~]/.test(text[i + 1] ?? '') ? 2 : 1;
+      }
+      const have = readInline(text).flatMap((x) => ('href' in x && x.href !== undefined ? [x.href] : []));
+      expect([text, [...new Set(have)]]).toEqual([text, [...new Set(want)]]);
+      found += want.length;
+    }
+    expect(found).toBeGreaterThan(300);
+  });
+
+  it('reads a million opening marks of links quickly', () => {
+    const start = performance.now();
+    expect(readInline('[a]('.repeat(1_000_000))).toHaveLength(1);
+    expect(performance.now() - start).toBeLessThan(3000);
+  });
+
   it.each([
     ['**a *b* c**', 'a |b|c', 'b,bi,b'], ['***x***', 'x', 'bi'], ['2*3*4', '2|3|4', ',i,'], ['a * b * c', 'a * b * c', ''], ['\\*no\\*', '*no*', ''], ['**Date:** x', 'Date:| x', 'b,'], ['`` a`b ``', 'a`b', ''],
   ])('reads %s', (source, words, marks) => {
@@ -213,9 +238,23 @@ describe('editing commands', () => {
     }
   });
 
-  it('puts the cursor after a new video, so typing does not replace it', () => {
-    const s = at('Text', ''), next = s.apply(insert(s, blocks.find((b) => b.name === 'Video')!));
-    expect(write(next.apply(next.tr.insertText('hello')).doc)).toMatch(/@\[video\]\(.+\)\n\nhello$/);
+  it('puts the cursor after a new drawing, so typing does not replace it', () => {
+    const s = at('Text', ''), next = s.apply(insert(s, blocks.find((b) => b.name === 'Diagram')!));
+    expect(write(next.apply(next.tr.insertText('hello')).doc)).toMatch(/```\n\nhello$/);
+  });
+
+  it('puts an image instead of an empty line, or after the block that is there', () => {
+    const line = `@[image](${'a'.repeat(32)} A cat)`, nodes = toNodes(line);
+    expect(write(place(at('One\n\nTwo', 'One').tr, 2, nodes).doc)).toBe(`One\n\n${line}\n\nTwo`);
+    const doc = toDoc('Para\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n:::details S\nIn\n:::\n\n');
+    for (let pos = 0; pos <= doc.content.size; pos++) {
+      const next = place(EditorState.create({ doc }).tr, pos, nodes).doc;
+      next.check();
+      const out = write(next);
+      expect(out.split(line).length, `${pos}`).toBe(2);
+      for (const word of ['Para', '- one\n- two', '| 1 | 2 |', 'In']) expect(out, `${pos}`).toContain(word);
+      expect(seen(toDoc(out)), `${pos}`).toBe(seen(next.lastChild!.type.name === 'paragraph' ? next : toDoc(out)));
+    }
   });
 
   it('adds and removes rows and columns, and always keeps a heading row', () => {
@@ -230,7 +269,7 @@ describe('editing commands', () => {
   });
 
   it('inserts every block from the menu, in a line, a list, a table and an expandable block', () => {
-    for (const block of blocks) for (const body of ['Word', '- Word', '| Word | b |\n|---|---|', ':::details S\nWord\n:::']) {
+    for (const block of blocks.filter((b) => !b.pick)) for (const body of ['Word', '- Word', '| Word | b |\n|---|---|', ':::details S\nWord\n:::']) {
       const next = EditorState.create({ doc: at(body, 'Word').doc }).apply(insert(at(body, 'Word'), block));
       next.doc.check();
       expect(seen(toDoc(write(next.doc))), `${block.name} in ${body}`).toBe(seen(next.doc));

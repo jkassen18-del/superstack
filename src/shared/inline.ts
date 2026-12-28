@@ -12,7 +12,7 @@ export const safeHref = (href: string) => (/^(https:\/\/|mailto:|#)/i.test(href)
 
 const PUNCTUATION = /[!-/:-@[-`{-~]/;
 /** Each pattern stops at the next opening mark, so hostile text cannot make the reader slow. */
-const LINK = /\[((?:\\.|[^[\]\\])+)\]\(([^)\s]{1,2000})\)/y;
+const LINK = /\[((?:\\.|[^[\]\\])+)\]\(/y, MAX_HREF = 2000;
 const PAGE = /\[\[([^[\]]+)\]\]/y;
 const STATUS = /\{status:([^|{}]+)(?:\|(grey|blue|green|amber|red))?\}/y;
 
@@ -25,9 +25,16 @@ export function readInline(text: string, links = true): Piece[] {
   /** The last place each length of backtick run appears, so a run without a partner is not searched for twice. */
   const last = new Map<number, number>();
   if (text.includes('`')) for (const m of text.matchAll(/`+/g)) last.set(m[0].length, m.index);
-  let plain = '', i = 0;
+  let plain = '', i = 0, stop = -1;
   const flush = () => { if (plain) tokens.push({ piece: { type: 'text', text: plain } }); plain = ''; };
   const hit = (pattern: RegExp) => { pattern.lastIndex = i; return pattern.exec(text); };
+  /** A link at this place. It remembers where the last address ended, so many opening marks do not search the same text again. */
+  const link = () => {
+    const m = hit(LINK), from = i + (m?.[0].length ?? 0);
+    if (!m) return undefined;
+    if (stop < from) { const end = /[)\s]/g; end.lastIndex = from; stop = end.exec(text)?.index ?? text.length; }
+    return text[stop] === ')' && stop > from && stop - from <= MAX_HREF ? { words: m[1], href: text.slice(from, stop), end: stop + 1 } : undefined;
+  };
   while (i < text.length) {
     const c = text[i];
     if (c === '\\' && PUNCTUATION.test(text[i + 1] ?? '')) { plain += text[i + 1]; i += 2; continue; }
@@ -55,18 +62,18 @@ export function readInline(text: string, links = true): Piece[] {
       i += n;
       continue;
     }
-    let m;
+    let m, l;
     if (c === '[' && (m = hit(PAGE))) {
       // Everything after the first pipe is shown, so a page cannot hold words that nobody sees.
       const [title, ...rest] = m[1].split('|'), label = rest.length ? rest.join('|') : undefined;
       flush();
       tokens.push({ piece: { type: 'page', title: title.trim(), label: (label ?? title).trim() } });
       i += m[0].length;
-    } else if (c === '[' && links && (m = hit(LINK))) {
-      const href = m[2];
+    } else if (c === '[' && links && (l = link())) {
+      const { href } = l;
       flush();
-      for (const piece of readInline(m[1], false)) tokens.push({ piece: { ...piece, href } });
-      i += m[0].length;
+      for (const piece of readInline(l.words, false)) tokens.push({ piece: { ...piece, href } });
+      i = l.end;
     } else if (c === '{' && (m = hit(STATUS))) {
       flush();
       tokens.push({ piece: { type: 'status', label: m[1].trim(), colour: (m[2] as Colour | undefined) ?? 'grey' } });

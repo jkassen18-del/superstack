@@ -189,6 +189,13 @@ export const removeHolder: Command = (state, dispatch) => {
   return true;
 };
 
+/** Puts blocks at a place: instead of an empty line, or after the block that is there. */
+export function place(tr: Transaction, pos: number, nodes: readonly Node[]): Transaction {
+  const { box, first, start, end } = around(tr.doc.resolve(pos)), here = first < box.childCount ? box.child(first) : undefined;
+  const blank = here?.type === N.paragraph && !here.content.size, own = nodes.map((n) => n.type.create({ ...n.attrs, src: null, gap: 1 }, n.content));
+  return blank ? tr.replaceWith(start, end, own) : tr.insert(here ? end : pos, own);
+}
+
 /** Inserts a block from the menu. `from` is where the typed `/` starts. */
 export function insert(state: EditorState, block: Block, from?: number): Transaction {
   const tr = state.tr;

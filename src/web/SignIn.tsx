@@ -1,43 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { at } from './address';
+import { go as open } from './address';
+import { ask, authenticate, Failed, maybe, register } from './api';
+import type { Connection, Entry } from '../shared/answers';
+import { Entries } from './Admin';
 import { MainButton } from './MainButton';
-import { focusSoon, HEADING } from './state';
+import { focusSoon, HEADING, useApp } from './state';
 
-interface Me { person: { name: string; email: string | null; admin: boolean } | null; fresh?: boolean }
+interface Me { person: { id: string; name: string; email: string | null; admin: boolean } | null; fresh?: boolean }
 interface Account { passkeys: { id: string; name: string | null; created: string | null; backed_up: number }[]; codes: number }
 type Step = 'sign-in' | 'join' | 'recover' | 'setup';
-
-class Failed extends Error { constructor(message: string, readonly status: number) { super(message); } }
-async function ask<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, { method, ...(method !== 'GET' && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) }) }).catch(() => { throw new Failed('There is no connection. Try again.', 0); });
-  const answer = await res.json().catch(() => undefined) as (T & { error?: string }) | undefined;
-  // A host that only serves files answers with a page.
-  if (res.ok && !answer) throw new Failed('Something went wrong. Try again.', 404);
-  if (!res.ok || !answer) throw new Failed(answer?.error ?? 'Something went wrong. Try again.', res.status);
-  return answer;
-}
-
-/** The browser closes its passkey window with the same error for "cancelled" and "took too long". */
-async function device<T>(use: () => Promise<T | null>): Promise<T> {
-  try {
-    const made = await use();
-    if (made) return made;
-  } catch (e) {
-    if ((e as Error).name === 'InvalidStateError') throw new Failed('This device already has a passkey for this account.', 0);
-    if ((e as Error).name !== 'NotAllowedError') throw e;
-  }
-  throw new Failed('No passkey was used. Try again.', 0);
-}
-async function register() {
-  const options = await ask<PublicKeyCredentialCreationOptionsJSON>('GET', '/auth/passkey/generate-register-options');
-  const made = await device(() => navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(options) })) as PublicKeyCredential;
-  await ask('POST', '/auth/passkey/verify-registration', { response: made.toJSON() });
-}
-async function authenticate() {
-  const options = await ask<PublicKeyCredentialRequestOptionsJSON>('GET', '/auth/passkey/generate-authenticate-options');
-  const used = await device(() => navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options) })) as PublicKeyCredential;
-  await ask('POST', '/auth/passkey/verify-authentication', { response: used.toJSON() });
-}
 
 /** The secret of an invitation is after the `#`, which a browser does not send to a server or to another site. */
 const start = (): { step: Step; token: string } => {
@@ -50,10 +21,14 @@ const Field = ({ label, hint, ...rest }: { label: string; hint?: string; name: s
 );
 
 export function SignIn() {
+  const app = useApp();
   const [me, setMe] = useState<Me>();
   const [off, setOff] = useState<string>();
   const [account, setAccount] = useState<Account>();
   const [{ step, token }, setStep] = useState(start);
+  /** Missing when this site does not accept assistants. */
+  const [links, setLinks] = useState<{ connections: Connection[]; address: string }>();
+  const [notices, setNotices] = useState<Entry[]>([]);
   const [codes, setCodes] = useState<string[]>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -63,10 +38,10 @@ export function SignIn() {
 
   async function load() {
     try {
-      const now = await ask<Me>('GET', '/session'), more = now.person ? await ask<Account>('GET', '/account') : undefined;
-      if (alive.current) { setMe(now); setAccount(more); setOff(undefined); }
+      const now = await ask<Me>('GET', '/session'), [more, told, joined] = now.person ? await Promise.all([ask<Account>('GET', '/account'), ask<{ notices: Entry[] }>('GET', '/notices'), maybe(ask<{ connections: Connection[]; address: string }>('GET', '/connections'))]) : [];
+      if (alive.current) { setMe(now); setAccount(more); setNotices(told?.notices ?? []); setLinks(joined); setOff(undefined); }
     } catch (e) {
-      if (alive.current) setOff(e instanceof Failed && e.status !== 404 ? e.message : 'Sign-in is not set up on this site. Everything here is sample content.');
+      if (alive.current) setOff(e instanceof Failed && e.status !== 404 ? e.message : 'Sign-in is not set up on this site yet.');
     }
   }
   useEffect(() => {
@@ -86,7 +61,7 @@ export function SignIn() {
     } finally { if (alive.current) setBusy(false); }
   }
   const go = (next: Step) => { setStep({ step: next, token: '' }); setClaimed(false); setError(''); focusSoon(HEADING, true); };
-  const enter = async () => { await register(); setClaimed(false); setStep({ step: 'sign-in', token: '' }); await load(); focusSoon(HEADING, true); };
+  const enter = async () => { await register(); setClaimed(false); setStep({ step: 'sign-in', token: '' }); await Promise.all([load(), app.reload()]); focusSoon(HEADING, true); };
   /** A change to how someone signs in needs a recent sign-in, so an older session asks for the passkey first. */
   const confirmed = async (work: () => Promise<unknown>) => { if (!me?.fresh) await authenticate(); await work(); await load(); };
 
@@ -100,12 +75,13 @@ export function SignIn() {
   );
   const make = (text: string) => <MainButton text={busy ? 'Waiting for your device' : text} disabled={busy} />;
 
-  if (off) return frame('Sign in', <><p>{off}</p><a className="button" href={at('/home')}>Go to home</a></>);
+  if (off) return frame('Sign in', <><p>{off}</p><a className="button" href="/">Go to home</a></>);
   if (!me) return frame('Sign in', <p role="status">Loading</p>);
   if (claimed) return frame('Create your passkey', <><p>Your device asks for your PIN, fingerprint or face. This works for ten minutes.</p><MainButton text="Create passkey" disabled={busy} onClick={() => void run(enter)} /></>);
 
   if (me.person && !token) return frame('Your account', <>
     <p>Signed in as {me.person.name} ({me.person.email}).</p>
+    <a className="button" href="/">Go to home</a>
     <section><h2>Passkeys</h2>{(account?.passkeys.length ?? 0) > 1 && <p>Removing one signs you out everywhere else.</p>}
       <ul>{account?.passkeys.map((key, i) => <li key={key.id}><span>{key.name ?? `Passkey ${i + 1}`}<small>{key.created ? `Added ${new Date(key.created).toLocaleDateString()}. ` : ''}{key.backed_up ? 'Synced between your devices' : 'On one device only'}</small></span>
         {account.passkeys.length > 1 && <button className="text-button" disabled={busy} aria-label={`Remove ${key.name ?? `passkey ${i + 1}`}`} onClick={() => void run(() => confirmed(() => ask('DELETE', `/account/passkeys/${key.id}`)))}>Remove</button>}</li>)}</ul>
@@ -116,9 +92,15 @@ export function SignIn() {
         : <p>{account?.codes ? `You have ${account.codes} left. New codes replace them.` : 'You have none. Make new ones now: without them, only an admin can help when you lose your passkeys.'}</p>}
       <button className="button" disabled={busy} onClick={() => void run(() => confirmed(async () => setCodes((await ask<{ codes: string[] }>('POST', '/account/codes')).codes)))}>Make new codes</button>
     </section>
+    {links && <section><h2>Connected assistants</h2>
+      <p>An assistant such as Claude or ChatGPT can search and read what you can, and write private drafts if you allow it. To connect one, add this address in its settings:</p><p><code>{links.address}</code></p>
+      {!!links.connections.length && <ul>{links.connections.map((x) => <li key={x.id}><span>{x.name}<small>From {x.host}. {x.drafts ? 'Reads pages and writes private drafts' : 'Only reads pages'}. {x.used ? `Last used ${new Date(x.used).toLocaleDateString()}` : 'Not used yet'}</small></span>
+        <button className="text-button" disabled={busy} aria-label={`Disconnect ${x.name}, added ${new Date(x.created).toLocaleDateString()}`} onClick={() => void run(async () => { await ask('DELETE', `/connections/${x.id}`); await load(); })}>Disconnect</button></li>)}</ul>}
+    </section>}
+    {!!notices.length && <section><h2>Notices</h2><p>Changes that matter for you. If you do not know why one happened, ask an admin.</p><Entries list={notices} me={me.person.id} /></section>}
     <section><h2>Sessions</h2>
       <button className="button" disabled={busy} onClick={() => void run(async () => { await ask('POST', '/account/sessions/end-others'); })}>Sign out everywhere else</button>{' '}
-      <button className="button" disabled={busy} onClick={() => void run(async () => { await ask('POST', '/auth/sign-out'); setCodes(undefined); setStep({ step: 'sign-in', token: '' }); await load(); focusSoon(HEADING, true); })}>Sign out</button>
+      <button className="button" disabled={busy} onClick={() => void run(async () => { await ask('POST', '/auth/sign-out'); app.forget(); setCodes(undefined); setStep({ step: 'sign-in', token: '' }); await Promise.all([load(), app.reload()]); focusSoon(HEADING, true); })}>Sign out</button>
     </section>
   </>);
 
@@ -139,7 +121,7 @@ export function SignIn() {
     </form></>);
   return frame('Sign in', <>
     <p>Use the passkey on this device, your phone or a security key.</p>
-    <MainButton text={busy ? 'Waiting for your device' : 'Sign in with a passkey'} disabled={busy} onClick={() => void run(async () => { await authenticate(); await load(); focusSoon(HEADING, true); })} />
+    <MainButton text={busy ? 'Waiting for your device' : 'Sign in with a passkey'} disabled={busy} onClick={() => void run(async () => { await authenticate(); await app.reload(); open(app.last.current); })} />
     <button className="text-button" onClick={() => go('recover')}>Use a recovery code</button>
     <p>New here? Ask an admin for an invitation.</p></>);
 }

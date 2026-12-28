@@ -1,6 +1,6 @@
 import { Fragment, Schema, type DOMOutputSpec, type Mark, type Node } from 'prosemirror-model';
-import { COLOURS, readInline, safeHref, sameInline, writeInline, type Colour, type Piece } from './inline';
-import { cells as split, MAX_CELLS, MAX_DEPTH, overLimit, parse, widest, type Block } from './parse';
+import { COLOURS, readInline, safeHref, sameInline, writeInline, type Colour, type Piece } from '../shared/inline';
+import { cells as split, EMBEDS, MAX_CELLS, MAX_DEPTH, overLimit, parse, widest, type Block, type Embed } from '../shared/parse';
 
 /**
  * The visual editor's document. Pages stay Markdown: `toDoc` reads them and `write` writes them.
@@ -57,7 +57,7 @@ export const schema = new Schema({
     },
     embed: {
       group: 'block', atom: true, attrs: { ...kept, kind: { default: 'video' }, value: { default: '' } },
-      parseDOM: [{ tag: 'div[data-embed]', getAttrs: (el) => ({ kind: text(el, 'embed') === 'api' ? 'api' : 'video', value: words(el, 'value') }) }], toDOM: (n) => ['div', { 'data-embed': n.attrs.kind, 'data-value': n.attrs.value }],
+      parseDOM: [{ tag: 'div[data-embed]', getAttrs: (el) => ({ kind: EMBEDS.includes(text(el, 'embed') as Embed) ? text(el, 'embed') : 'video', value: words(el, 'value') }) }], toDOM: (n) => ['div', { 'data-embed': n.attrs.kind, 'data-value': n.attrs.value }],
     },
     /** Text the visual editor cannot take apart. It is shown as it is and changed in Markdown. */
     raw: { group: 'block', atom: true, attrs: { ...kept, text: { default: '' } }, parseDOM: [{ tag: 'div[data-raw]', getAttrs: (el) => ({ text: text(el, 'raw') }) }], toDOM: (n) => ['div', { 'data-raw': n.attrs.text }] },

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Again, draw } from './drawer';
+import { SHOW_ALL, sized } from './export';
 
 const isDark = () => {
   const set = document.documentElement.dataset.theme;
@@ -35,7 +36,10 @@ export function Diagram({ source, title }: { source: string; title: string }) {
     while (root && !/auto|scroll/.test(getComputedStyle(root).overflowY)) root = root.parentElement;
     const watch = new IntersectionObserver(([entry]) => { if (entry.isIntersecting) { setNear(true); watch.disconnect(); } }, { root, rootMargin: '600px' });
     watch.observe(box.current!);
-    return () => watch.disconnect();
+    // Before printing, every diagram is drawn.
+    const all = () => setNear(true);
+    window.addEventListener(SHOW_ALL, all);
+    return () => { watch.disconnect(); window.removeEventListener(SHOW_ALL, all); };
   }, []);
   useEffect(() => {
     if (!near) return;
@@ -45,10 +49,7 @@ export function Diagram({ source, title }: { source: string; title: string }) {
       if (!source.trim()) return setState({ fault: 'Write the diagram between the two ``` lines.' });
       try {
         const svg = await draw(source, dark, leave.signal);
-        const box = /viewBox="[-\d.e]+[ ,]+[-\d.e]+[ ,]+([\d.e]+)[ ,]+([\d.e]+)"/.exec(svg);
-        const width = box ? Math.ceil(Number(box[1])) : undefined;
-        const sized = box ? svg.replace(/<svg([^>]*)>/, (_, rest: string) => `<svg${rest.replace(/ (?:width|height)="[^"]*"/g, '')} width="${box[1]}" height="${box[2]}">`) : svg;
-        if (!leave.signal.aborted) setState({ src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(sized)}`, width });
+        if (!leave.signal.aborted) setState(sized(svg));
       } catch (e) {
         if (!leave.signal.aborted) setState({ fault: (e as Error).message, again: e instanceof Again });
       }
@@ -75,7 +76,7 @@ export function Diagram({ source, title }: { source: string; title: string }) {
         ? <div className="chart-fault">{state.again
           ? <><p><strong>This diagram is not drawn yet.</strong> {state.fault}</p><button className="button" onClick={() => { setState({}); setTries(tries + 1); }}>Try again</button></>
           : <p><strong>This diagram needs a change.</strong> {state.fault}</p>}</div>
-        : <div className="d-plot" tabIndex={0} role="region" aria-label={`${name}, scrolls sideways if it is wide`}>{state.src ? <img src={state.src} width={state.width} style={{ maxWidth: `max(100%, ${(state.width ?? 0) * 0.8}px)` }} alt={`${name}. The text below describes it.`} /> : <p className="hint">Drawing the diagram</p>}</div>}
+        : <div className="d-plot" tabIndex={0} role="region" aria-label={`${name}, scrolls sideways if it is wide`}>{state.src ? <img src={state.src} data-dark={dark || undefined} width={state.width} style={{ maxWidth: `max(100%, ${(state.width ?? 0) * 0.8}px)` }} alt={`${name}. The text below describes it.`} /> : <p className="hint">Drawing the diagram</p>}</div>}
       <details ref={text}><summary>Show the text</summary><div><pre tabIndex={0}><code>{source}</code></pre></div></details>
     </figure>
   );

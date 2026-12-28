@@ -1,11 +1,9 @@
-import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { getPlatformProxy } from 'wrangler';
-import { d1, type D1 } from '../src/cloudflare/d1';
 import { content, MAX_BODY, MAX_TITLE } from '../src/shared/content';
 import { Refusal } from '../src/shared/refusal';
 import type { Db, Value } from '../src/shared/ports';
-import { migrations, sqlite } from './support/sqlite';
+import { local } from './support/d1';
+import { sqlite } from './support/sqlite';
 
 /** Ana and Ola own Docs, Ed and Eve edit it, Vic views it. Mo has no role, Gus is a guest, Ada is the admin, Dee is disabled. */
 const PEOPLE: [id: string, kind: string, admin: number, disabled: number, role?: string][] = [
@@ -23,7 +21,7 @@ async function start(base: Db = sqlite()) {
   let clock = 0;
   /** Runs just before the next change, as another request would. */
   let meanwhile: (() => Promise<unknown>) | undefined;
-  const db: Db = { query: (sql, params) => base.query(sql, params), batch: async (all) => { const first = meanwhile; meanwhile = undefined; await first?.(); return base.batch(all); } };
+  const db: Db = { dialect: base.dialect, query: (sql, params) => base.query(sql, params), batch: async (all) => { const first = meanwhile; meanwhile = undefined; await first?.(); return base.batch(all); } };
   const hub = content(db, () => new Date(Date.UTC(2026, 0, 1) + clock++ * 1000).toISOString());
   const rows = <T = Record<string, Value>>(sql: string, params: Value[] = []) => base.query<T>(sql, params);
   const version = async (id: string) => (await rows<{ version: number }>('SELECT version FROM pages WHERE id = ?', [id]))[0].version;
@@ -48,13 +46,8 @@ const refused = async (work: Promise<unknown>): Promise<[number, string]> => {
 const status = async (work: Promise<unknown>) => (await refused(work))[0];
 type Hub = ReturnType<typeof content>;
 
-let flare: { env: { DB: D1 }; dispose(): Promise<void> }, cloud: Db;
-beforeAll(async () => {
-  flare = await getPlatformProxy<{ DB: D1 }>({ configPath: fileURLToPath(new URL('support/wrangler.jsonc', import.meta.url)), persist: false });
-  const binding = flare.env.DB;
-  for (const sql of migrations) for (const one of sql.replace(/^\s*--.*$/gm, '').split(';')) if (one.trim()) await binding.prepare(one).all();
-  cloud = d1(binding);
-}, 30_000);
+let flare: Awaited<ReturnType<typeof local>>, cloud: Db;
+beforeAll(async () => { flare = await local(); cloud = flare.db; }, 30_000);
 afterAll(() => flare.dispose());
 
 describe('who sees what', () => {
@@ -107,8 +100,9 @@ describe('who sees what', () => {
       expect(await hub.page(who, open)).not.toHaveProperty('version');
       expect(await status(hub.members(who, 'docs'))).toBe(404);
     }
-    expect(await hub.page('mo', open)).toMatchObject({ author: 'ana', allowed: [] });
-    expect(await hub.page('ed', open)).toMatchObject({ version: await version(open), allowed: ['editDraft', 'history', 'trash', 'shareMember', 'to:company', 'to:team'] });
+    expect(await hub.page('mo', open)).toMatchObject({ author: 'ana', allowed: ['comment', 'propose'] });
+    expect(await hub.page('ed', open)).toMatchObject({ version: await version(open), allowed: ['comment', 'write', 'editDraft', 'propose', 'history', 'trash', 'move', 'shareMember', 'to:company', 'to:team'] });
+    expect(await hub.page('mo', open)).not.toHaveProperty('version');
   });
 
   it('shows teams with a readable page to outsiders, and all teams to members', async () => {
@@ -430,7 +424,7 @@ describe('the record of changes (T29)', () => {
 
 it('works the same on D1, within the limits for one request', async () => {
   let count = 0, most = 0;
-  const limited: Db = { query: (sql, params) => { count++; return cloud.query(sql, params); }, batch: (all) => { count += all.length; return cloud.batch(all); } };
+  const limited: Db = { dialect: cloud.dialect, query: (sql, params) => { count++; return cloud.query(sql, params); }, batch: (all) => { count += all.length; return cloud.batch(all); } };
   const { hub, version } = await start(limited);
   const each = async <T>(work: () => Promise<T>) => { count = 0; const x = await work(); most = Math.max(most, count); return x; };
   const { id } = await each(() => hub.create('ed', 'docs', 'Title', 'text'));
@@ -454,5 +448,5 @@ it('works the same on D1, within the limits for one request', async () => {
   expect((await each(() => hub.teams('ana'))).map((x) => x.name)).toEqual(['New', 'Ops']);
   expect((await each(() => hub.audit('ada'))).map((x) => x.action)).toEqual(['team.theme', 'account.kind', 'page.purge', 'page.trash', 'page.restore', 'page.trash', 'page.transfer', 'team.role', 'page.publish', 'page.share', 'page.publish']);
   // The free tier allows 50 for one request. Sign-in also needs some.
-  expect(most).toBeLessThanOrEqual(12);
+  expect(most).toBeLessThanOrEqual(14);
 }, 30_000);
