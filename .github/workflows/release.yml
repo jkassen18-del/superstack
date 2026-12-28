@@ -30,7 +30,7 @@ jobs:
     outputs:
       tag: ${{ steps.version.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Package release
         run: bash .github/scripts/project-ci.sh package
       - name: Choose version
