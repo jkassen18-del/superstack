@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent } from 'react';
-import { curve, drift, edgesOf, layout, type Point } from './graph';
-import { at as address } from './address';
+import type { Edge } from '../shared/answers';
+import { curve, drift, layout, type Point } from './graph';
 import { Icon } from './icons';
-import type { Page, Team } from './sample';
 
-interface Props { pages: Page[]; teams: Team[]; focus?: string; still?: boolean; label: string }
+export interface Spot { id: string; team: string; title: string }
+interface Props { pages: Spot[]; links?: Edge[]; teams: { id: string; color: string }[]; focus?: string; still?: boolean; label: string }
 
 const REDUCED = '(prefers-reduced-motion: reduce)';
 /** Moving many pages at once would use too much power. */
@@ -22,8 +22,15 @@ function setMotion(on: boolean) {
   listeners.forEach((tell) => tell());
 }
 
+const NONE: Edge[] = [];
+/** Links between pages that are shown. Two pages that link to each other get one line. */
+export function between(pages: Spot[], links: Edge[]): Edge[] {
+  const shown = new Set(pages.map((x) => x.id));
+  return [...new Map(links.filter((l) => l.from !== l.to && shown.has(l.from) && shown.has(l.to)).map((l) => [[l.from, l.to].sort().join(' '), l])).values()];
+}
+
 /** Interactive graph, or a quiet picture of one when `still` is set. */
-export function GraphView({ pages, teams, focus, still, label }: Props) {
+export function GraphView({ pages, links = NONE, teams, focus, still, label }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: still ? 720 : 900, h: still ? 200 : 540 });
   const [over, setOver] = useState<string>();
@@ -31,8 +38,8 @@ export function GraphView({ pages, teams, focus, still, label }: Props) {
   const [points, setPoints] = useState<Point[]>([]);
   const drag = useRef<{ id: string; moved: boolean; x: number; y: number } | null>(null);
 
-  const shape = pages.map((page) => `${page.id}:${page.team}:${page.title}:${page.body}`).join('\n');
-  const edges = useMemo(() => edgesOf(pages), [shape]);
+  const shape = pages.map((page) => `${page.id}:${page.team}:${page.title}`).join('\n');
+  const edges = useMemo(() => between(pages, links), [shape, links]);
   const roomy = !still && (size.w >= 620 || pages.length <= 8);
   const start = useMemo(
     () => layout(pages.map((page) => ({ id: page.id, group: page.team, room: roomy ? page.title.length * 6.8 : 20 })), edges, size.w, size.h, still ? 0 : CORNER),
@@ -163,7 +170,7 @@ export function GraphView({ pages, teams, focus, still, label }: Props) {
         onPointerLeave={() => { drag.current = null; setOver(undefined); }}>
         {lines}
         {shown.map((q) => (
-          <a key={q.id} data-page={q.id} href={address(`/p/${q.id}`)} draggable={false} aria-label={page.get(q.id)?.title}
+          <a key={q.id} data-page={q.id} href={`/p/${q.id}`} draggable={false} aria-label={page.get(q.id)?.title}
             style={{ '--dot': color.get(q.group) } as CSSProperties}
             data-dim={!!active && !near.has(q.id)} data-focus={q.id === focus}
             onPointerEnter={() => { if (!drag.current) setOver(q.id); }} onPointerOut={() => { if (!drag.current) setOver(undefined); }}

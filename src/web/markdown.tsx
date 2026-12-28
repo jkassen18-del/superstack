@@ -3,16 +3,16 @@ import { Boundary } from './Boundary';
 import { Chart } from './Chart';
 import { chartTitle } from './chart';
 import { Diagram } from './Diagram';
-import { readInline, safeHref, wordsOf, type Piece } from './inline';
-import { overLimit, parse, type Block } from './parse';
+import { readInline, safeHref, wordsOf, type Piece } from '../shared/inline';
+import { overLimit, parse, type Block, type Embed } from '../shared/parse';
 
 /**
  * Preview renderer. It builds React elements from a short list of blocks and never
  * injects HTML, so markup in a page is shown as text (decision 0002).
  */
 export type LinkRenderer = (title: string, label: string, key: string) => ReactNode;
-/** Draws `@[video](title)` and `@[api](GET /path)`. */
-export type EmbedRenderer = (kind: 'video' | 'api', value: string) => ReactNode;
+/** Draws `@[image](id words)` and `@[api](GET /path)`. */
+export type EmbedRenderer = (kind: Embed, value: string) => ReactNode;
 
 export { safeHref };
 const slug = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'section';
@@ -67,7 +67,7 @@ function Blocks({ blocks, over, link, embed, prefix }: { blocks: Block[]; over: 
   const id = idMaker(prefix);
   const text = (value: string) => inline(value, link);
   const table = ([head, ...rest]: string[][], key?: string) => (
-    <div key={key} className="table" tabIndex={0} role="region" aria-label="Table">
+    <div key={key} className="table" tabIndex={0} role="group" aria-label="Table">
       <table>
         <thead><tr>{head.map((c, n) => <th key={n} scope="col">{text(c)}</th>)}</tr></thead>
         <tbody>{rest.map((r, n) => <tr key={n}>{r.map((c, m) => <td key={m}>{text(c)}</td>)}</tr>)}</tbody>

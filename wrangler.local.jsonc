@@ -1,0 +1,25 @@
+{
+  // Runs Super Stack on your own computer. Nothing here is secret, so never deploy with this file.
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "superstack-local",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "assets": {
+    "directory": "./dist/",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/.well-known/oauth-*"]
+  },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "local", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "./migrations" }
+  ],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "local" }, { "binding": "BACKUPS", "bucket_name": "local-backups" }],
+  // The same numbers as BUDGET in src/shared/pace.ts, for one minute.
+  "ratelimits": [{ "name": "PACE", "namespace_id": "1", "simple": { "limit": 6000, "period": 60 } }],
+  "vars": {
+    "ORIGIN": "http://localhost:8787",
+    "AUTH_SECRET": "only-for-your-own-computer-never-deploy-this",
+    "SETUP_SECRET": "local-setup-secret",
+    "BACKUP_KEY": "b25seS1mb3IteW91ci1vd24tY29tcHV0ZXItMTIzNDU="
+  }
+}

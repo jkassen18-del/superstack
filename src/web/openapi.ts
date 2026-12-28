@@ -1,5 +1,6 @@
+import { about, endpointsIn, follower, isObj, openSpec, text, type Obj } from '../shared/openapi';
+
 /** Reads OpenAPI 3 JSON into what the API pages need. Text from a specification is shown as text, never as markup. */
-type Obj = Record<string, any>;
 
 export interface Param { name: string; in: 'path' | 'query' | 'header'; required: boolean; about: string; type: string; example: string }
 export interface Field { name: string; type: string; required: boolean; about: string }
@@ -8,41 +9,15 @@ export interface Operation {
   id: string; method: string; path: string; tag: string; summary: string; about: string; secured: boolean;
   params: Param[]; body?: { type: string; required: boolean; example: string; fields: Field[] }; replies: Reply[];
 }
-export interface Api { id: string; title: string; version: string; about: string; servers: string[]; operations: Operation[] }
-
-const METHODS = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options'];
-export const MAX_SPEC = 1_000_000;
+export interface Api { title: string; release: string; about: string; servers: string[]; operations: Operation[] }
 
 /** Work allowed for one schema, and for all schemas of a file, so a hostile file cannot freeze the tab. */
 const EACH = 400, WHOLE = 100_000;
 /** Characters of a given example that count as one step of work. */
 const STEP = 1000;
 
-const text = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
-const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
-export const slugId = (v: string) => v.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-
-export function parseSpec(source: string | Obj, id: string): Api {
-  let doc: Obj;
-  if (typeof source === 'string') {
-    if (source.length > MAX_SPEC) throw new Error('This file is over 1 MB. Split it into smaller specifications.');
-    try { doc = JSON.parse(source); } catch { throw new Error('This is not valid JSON. YAML is not supported yet, so convert it to JSON first.'); }
-  } else doc = source;
-  if (!isObj(doc) || !/^3\./.test(text(doc.openapi))) throw new Error('This is not an OpenAPI 3 specification. Look for "openapi": "3.x" at the top.');
-  if (!isObj(doc.paths) || !Object.keys(doc.paths).length) throw new Error('This specification has no paths to show.');
-
-  /** Follows references inside this document only. Nothing is fetched. */
-  const deref = (node: any): Obj => {
-    let at = node;
-    for (let hops = 0; isObj(at) && typeof at.$ref === 'string'; hops++) {
-      if (hops > 8 || !at.$ref.startsWith('#/')) return {};
-      at = at.$ref.slice(2).split('/').reduce((o: any, k: string) => {
-        const key = k.replace(/~1/g, '/').replace(/~0/g, '~');
-        return isObj(o) && Object.hasOwn(o, key) ? o[key] : undefined;
-      }, doc);
-    }
-    return isObj(at) ? at : {};
-  };
+export function parseSpec(source: string): Api {
+  const doc = openSpec(source), deref = follower(doc);
   const types = new Map<Obj, string>();
   const typeOf = (raw: any): string => {
     const s = deref(raw);
@@ -129,45 +104,31 @@ export function parseSpec(source: string | Obj, id: string): Api {
     return { type, example: m.example ?? named ?? sample(m.schema), fields: fields(m.schema) };
   };
 
-  const used = new Set<string>();
-  const operations: Operation[] = [];
-  for (const [path, rawItem] of Object.entries(doc.paths)) {
-    const item = deref(rawItem);
-    for (const method of METHODS) {
-      if (!isObj(item[method])) continue;
-      const op = item[method] as Obj;
-      const base = `${id}-${slugId(text(op.operationId) || `${method} ${path}`)}`;
-      let opId = base;
-      for (let n = 2; used.has(opId); n++) opId = `${base}-${n}`;
-      used.add(opId);
-      const params = new Map<string, Param>();
-      for (const raw of [...(Array.isArray(item.parameters) ? item.parameters : []), ...(Array.isArray(op.parameters) ? op.parameters : [])]) {
-        const q = deref(raw);
-        if (!['path', 'query', 'header'].includes(q.in) || !text(q.name)) continue;
-        const given = q.example ?? deref(q.schema).example ?? deref(q.schema).default;
-        const required = q.in === 'path' || q.required === true;
-        params.set(`${q.in} ${q.name}`, { name: q.name, in: q.in, required, about: text(q.description), type: typeOf(q.schema), example: given === undefined ? (required ? String(sample(q.schema)) : '') : String(given) });
-      }
-      const request = op.requestBody ? deref(op.requestBody) : undefined;
-      const body = request && content(request);
-      const security = op.security ?? doc.security;
-      operations.push({
-        id: opId, method: method.toUpperCase(), path, tag: text(op.tags?.[0]) || 'Other',
-        summary: text(op.summary) || `${method.toUpperCase()} ${path}`, about: text(op.description),
-        secured: Array.isArray(security) && security.length > 0 && !security.some((s: unknown) => isObj(s) && !Object.keys(s).length),
-        params: [...params.values()],
-        body: body && { type: body.type, required: request!.required === true, fields: body.fields, example: write(body.example) },
-        replies: Object.entries(isObj(op.responses) ? op.responses : {}).map(([status, raw]) => {
-          const r = deref(raw), c = content(r);
-          return { status, about: text(r.description), example: c?.example, fields: c?.fields ?? [] };
-        }),
-      });
+  const operations = endpointsIn(doc, deref).map(({ item, op, ...endpoint }): Operation => {
+    const params = new Map<string, Param>();
+    for (const raw of [...(Array.isArray(item.parameters) ? item.parameters : []), ...(Array.isArray(op.parameters) ? op.parameters : [])]) {
+      const q = deref(raw);
+      if (!['path', 'query', 'header'].includes(q.in) || !text(q.name)) continue;
+      const given = q.example ?? deref(q.schema).example ?? deref(q.schema).default;
+      const required = q.in === 'path' || q.required === true;
+      params.set(`${q.in} ${q.name}`, { name: text(q.name), in: q.in, required, about: text(q.description), type: typeOf(q.schema), example: given === undefined ? (required ? String(sample(q.schema)) : '') : String(given) });
     }
-  }
-  if (!operations.length) throw new Error('This specification has no operations to show.');
-  const info = isObj(doc.info) ? doc.info : {};
+    const request = op.requestBody ? deref(op.requestBody) : undefined;
+    const body = request && content(request);
+    const security = op.security ?? doc.security;
+    return {
+      ...endpoint, tag: text(op.tags?.[0]) || 'Other', about: text(op.description),
+      secured: Array.isArray(security) && security.length > 0 && !security.some((s: unknown) => isObj(s) && !Object.keys(s).length),
+      params: [...params.values()],
+      body: body && { type: body.type, required: request!.required === true, fields: body.fields, example: write(body.example) ?? '' },
+      replies: Object.entries(isObj(op.responses) ? op.responses : {}).map(([status, raw]) => {
+        const r = deref(raw), c = content(r);
+        return { status, about: text(r.description), example: c?.example, fields: c?.fields ?? [] };
+      }),
+    };
+  });
   const servers = (Array.isArray(doc.servers) ? doc.servers : []).map((s: any) => text(s?.url)).filter((u: string) => /^(https?:\/\/|\/)/i.test(u) && !u.startsWith('//'));
-  return { id, title: text(info.title) || 'Untitled API', version: text(info.version), about: text(info.description), servers: servers.length ? servers : ['/'], operations };
+  return { ...about(doc), about: text(isObj(doc.info) ? doc.info.description : ''), servers: servers.length ? servers : ['/'], operations };
 }
 
 export interface Request { method: string; url: string; headers: [string, string][]; body?: string }

@@ -11,8 +11,19 @@ export type Block = Place & (
   | { type: 'table'; rows: string[][] }
   | { type: 'chart'; heading: string; rows: string[][] }
   | { type: 'details'; summary: string; blocks: Block[]; /** The text itself, when blocks are nested too deeply to read. */ text?: string }
-  | { type: 'embed'; kind: 'video' | 'api'; value: string }
+  | { type: 'embed'; kind: Embed; value: string }
 );
+
+/** Something that is shown in the page but is not text. All but `api` name a file of this site. */
+export const EMBEDS = ['image', 'video', 'file', 'api'] as const;
+export type Embed = (typeof EMBEDS)[number];
+/** The file that an embed names, and the words with it. */
+export function fileIn(value: string): { id?: string; words: string } {
+  const [, id, words] = /^([0-9a-f]{32})(?:\s+(.*))?$/.exec(value.trim()) ?? [];
+  return id ? { id, words: words ?? '' } : { words: value.trim() };
+}
+/** Every file that a text could show. It also counts those inside code, so it never misses one. */
+export const filesIn = (body: string) => [...new Set([...body.matchAll(/^@\[(?:image|video|file)\]\(\s*([0-9a-f]{32})/gm)].map((m) => m[1]))];
 
 /** Expandable blocks can hold others, up to this depth. */
 export const MAX_DEPTH = 6;
@@ -131,9 +142,9 @@ function read(lines: string[], i: number, depth: number, repairs: { left: number
         }
       }
       add({ type: 'details', summary, blocks: inner.blocks, closed: inner.closed });
-    } else if (/^@\[(video|api)\]\(.+\)$/.test(line)) {
+    } else if (/^@\[(?:image|video|file|api)\]\(.+\)$/.test(line)) {
       i++;
-      const kind = line.startsWith('@[api]') ? 'api' : 'video';
+      const kind = line.slice(2, line.indexOf(']')) as Embed;
       add({ type: 'embed', kind, value: line.slice(kind.length + 4, -1) });
     } else {
       i++;

@@ -1,4 +1,4 @@
-import { wordsOf } from './inline';
+import { wordsOf } from '../shared/inline';
 
 /** Reads a `:::chart` block: a kind, a title and a Markdown table. Drawing is in Chart.tsx. */
 export const kinds = ['bar', 'stacked', 'line', 'area', 'pie', 'doughnut', 'scatter'] as const;

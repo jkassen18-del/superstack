@@ -56,6 +56,8 @@ See `docs/architecture.md`.
 
 ## Constraints
 
-- R0 running cost. Cloudflare free tier first: 10 ms CPU and 50 D1 queries per
+- Runs on the organisation's own servers and on any cloud, with Node.js or a container.
+  No company's service is required.
+- R0 running cost for software: only open-source parts.
+- Cloudflare is optional. Its free tier stays usable: 10 ms CPU and 50 D1 queries per
   request are design limits.
-- Portable later to a container, Azure and AWS.

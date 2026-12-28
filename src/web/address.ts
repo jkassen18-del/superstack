@@ -1,33 +1,22 @@
-import { website } from './website';
+export type Route = { view: 'home' | 'drafts' | 'news' | 'graph' | 'admin' | 'sign-in' | 'connect' | 'missing' } | { view: 'page' | 'edit' | 'change' | 'change-edit'; id: string } | { view: 'site'; id: string; part?: 'apis' | 'trash' } | { view: 'api'; id: string; endpoint?: string };
 
-export type Route = { view: 'welcome' | 'home' | 'graph' | 'drafts' | 'sign-in' | 'missing' } | { view: 'site' | 'page' | 'edit' | 'team-apis' | 'reference' | 'operation'; id: string };
-
-/** A copy that is one file has a single address, so it keeps the place after a `#`. */
-const ONE_FILE = import.meta.env?.VITE_ADDRESSES === 'hash';
-const short = new Set(website.map((page) => page.id));
-const views = { d: 'site', p: 'page', e: 'edit', a: 'operation', apis: 'team-apis', reference: 'reference' } as const;
+const views = { d: 'site', a: 'api', p: 'page', e: 'edit', s: 'change' } as const;
 
 export function parseRoute(path: string): Route {
-  const clean = path.replace(/(.)\/$/, '$1'), found = /^\/(d|p|e|a|apis|reference)\/([a-z0-9-]+)$/.exec(clean);
+  const clean = path.replace(/(.)\/$/, '$1'), found = /^\/(d|a|p|e|s)\/([a-z0-9-]+)$/.exec(clean), change = /^\/s\/([a-z0-9-]+)\/edit$/.exec(clean);
+  if (change) return { view: 'change-edit', id: change[1] };
+  const part = /^\/d\/([a-z0-9-]+)\/(apis|trash)$/.exec(clean), endpoint = /^\/a\/([a-z0-9-]+)\/([a-z0-9-]+)$/.exec(clean);
+  if (part) return { view: 'site', id: part[1], part: part[2] as 'apis' | 'trash' };
+  if (endpoint) return { view: 'api', id: endpoint[1], endpoint: endpoint[2] };
   if (found) return { view: views[found[1] as keyof typeof views], id: found[2] };
-  if (clean === '/') return { view: 'welcome' };
-  if (short.has(clean.slice(1))) return { view: 'page', id: clean.slice(1) };
-  return { view: (['home', 'graph', 'drafts', 'sign-in'] as const).find((view) => clean === `/${view}`) ?? 'missing' };
+  return { view: clean === '/' ? 'home' : clean === '/drafts' ? 'drafts' : clean === '/news' ? 'news' : clean === '/graph' ? 'graph' : clean === '/admin' ? 'admin' : clean === '/sign-in' ? 'sign-in' : clean === '/connect' ? 'connect' : 'missing' };
 }
 
-/** The address to show for a place in the app. Pages of the website have short ones. */
-export function at(path: string) {
-  if (ONE_FILE) return `#${path.slice(1).replace('/', '-') || 'welcome'}`;
-  return path.startsWith('/p/') && short.has(path.slice(3)) ? path.slice(2) : path;
-}
-export function here() {
-  if (!ONE_FILE) return window.location.pathname;
-  const place = window.location.hash.slice(1);
-  return place === 'welcome' ? '/' : `/${place.replace(/^(d|p|e|a|apis|reference)-/, '$1/').replace(/^api-/, 'reference/')}`;
-}
+export const here = () => window.location.pathname;
+/** Leaves the app. Only for an address that the server gave. */
+export const leaveFor = (address: string) => window.location.assign(address);
 export function go(path: string) {
-  if (ONE_FILE) { window.location.hash = at(path); return; }
-  if (at(path) !== window.location.pathname) window.history.pushState(null, '', at(path));
+  if (path !== here() + window.location.search) window.history.pushState(null, '', path);
   window.dispatchEvent(new Event('popstate'));
 }
 /** Calls back after each move. A link inside the app changes the page without loading it again. */
@@ -41,10 +30,9 @@ export function follow(moved: () => void) {
     e.preventDefault();
     go(to);
   };
-  const event = ONE_FILE ? 'hashchange' : 'popstate';
-  window.addEventListener(event, moved);
+  window.addEventListener('popstate', moved);
   document.addEventListener('click', click);
-  return () => { window.removeEventListener(event, moved); document.removeEventListener('click', click); };
+  return () => { window.removeEventListener('popstate', moved); document.removeEventListener('click', click); };
 }
 
 /** The keys that open search, as this computer writes them. */

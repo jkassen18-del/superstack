@@ -3,9 +3,9 @@
 Version 1, 24 December 2026, for OFF-142. Status: awaiting independent review.
 Access rules are in [decision 0003](decisions/0003-central-authorisation.md).
 
-This is a model of the planned design. Only `GET /api/health` exists today, so
-almost every control below is still to be built. This repository is public:
-exploitable weaknesses in running code or settings are tracked privately, not
+This is a model of the whole design. Sign-in, access, pages, search, files, export,
+import, MCP, backups and API references are built. Single sign-on is not. This repository
+is public: exploitable weaknesses in running code or settings are tracked privately, not
 here. See `SECURITY.md`.
 
 ## Scope
@@ -19,9 +19,10 @@ and how an AI provider handles data after a user sends it there.
 
 **Assumed, to be confirmed by the issue named:**
 
-- A1: Cloudflare free-tier limits match `PROJECT.md`, and its free rate limiting
-  and daily database allowances are enough for the expected use (OFF-144).
-- A2: Cloudflare Access can cover every preview hostname at no cost (OFF-144).
+- A1: Where a site runs on Cloudflare, the limits of the free tier match `PROJECT.md` and
+  are enough for the expected use (OFF-144).
+- A2: Whoever runs a site keeps the computer, its disk and the proxy in front of it safe
+  and up to date (`host.md`).
 - A3: Better Auth supports the passkey, TOTP and invite flows needed within the
   CPU limit (OFF-145).
 - A4: Both target AI clients support OAuth with PKCE and audience-bound tokens
@@ -54,7 +55,7 @@ flowchart LR
     E2[E2 AI client]
     E3[E3 Video host]
   end
-  subgraph app[Application, Cloudflare]
+  subgraph app[Application, on any host]
     P1[P1 Static web app]
     P2[P2 API]
     P3[P3 Sign-in]
@@ -110,7 +111,7 @@ test.
 | Page, preview card, page metadata | `can` | Content, title or existence | OFF-146 |
 | Hub, page tree, navigation, counts | `readableBy` | Titles, number of hidden pages | OFF-146 |
 | Drafts, history, diffs and trash | `can` on page and revision; `readableBy` for lists | Unpublished or formerly private text | OFF-147 |
-| Team API sections, reference pages and endpoint links | `can` on the API; `readableBy` for lists | Title, endpoints or existence of an API | OFF-146 |
+| Team API sections, reference pages and endpoint links | `canApi` on the API; `apiFor` for lists, search and links | Title, endpoints or existence of an API | OFF-172 |
 | Search, snippets, link suggestions | `readableBy` | Hits, snippets, totals | OFF-148 |
 | Wiki links and backlinks | `readableBy` | Target or source titles | OFF-148 |
 | Graph nodes and edges | `readableBy` on both ends | Hidden nodes, edges to them | OFF-148 |
@@ -118,7 +119,7 @@ test.
 | PDF, DOCX and XLSX export | `can`, or `readableBy` for several pages | Anything not visible on screen | OFF-149 |
 | MCP search, read and export | Same functions, limited by token scope | As above | OFF-151 |
 | Audit log, transfer and role notifications | Admin or the named recipient; page IDs only | Titles or text of private pages | OFF-146 |
-| Member and team lists | Members only; a guest sees only the names of teams with a page they can read, public pages included; an anonymous visitor to a team without public pages gets a 404 | Names, email addresses, team names | OFF-146 |
+| Member and team lists | Members only; a guest sees only the names of teams with a page or an API they can read, public ones included; an anonymous visitor to a team without public pages or APIs gets a 404 | Names, email addresses, team names | OFF-146 |
 | Feeds, sitemap, email and notifications, if added | As an anonymous viewer or the recipient | Titles of restricted pages | The issue adding it |
 
 Backups are the one bulk read outside the policy. See T27.
@@ -149,10 +150,23 @@ listed under residual risks.
 | T8 | P4 | E, R | A team owner demotes or removes a private page's author, or an admin disables them, then transfers the page to themselves to read it | 2x3 | Medium | Transfer only when the author is no longer an active editor or owner, and only to one; audited; notifies the author, other owners and admins | Transfer tests for demotion, removal and disabling, with audit entry and notifications | OFF-146 | Low |
 | T9 | F2 | E | A request sets fields it should not, such as author, role or visibility | 3x4 | Critical | Validate against an explicit list of fields; separate operations for visibility, sharing and roles | Extra fields are rejected or ignored, per operation | OFF-146 | Low |
 | T10 | P4 | T, I | Crafted input alters SQL or search syntax | 3x4 | Critical | Bound parameters only; search text converted to quoted terms | Injection and malformed search tests | OFF-146, OFF-148 | Low |
-| T41 | P4 | I | Old shares still admit people after a page is made private, restored or transferred, or after a member becomes a guest | 3x3 | High | Each of these changes removes the shares concerned | Make each change, then read the page as the former recipient | OFF-146 | Low |
-| T46 | TB3 | S, I | Another team imports an API with the same path, and an endpoint link in a page opens that one instead, to imitate it or collect tokens | 3x3 | High | A link opens only an API of the page's own team, unless the author names another; an API the reader cannot open looks like a missing one | Colliding import test; hidden and missing endpoints compared | OFF-159 | Low |
-| T47 | F2 | E | Someone without the role imports, shares, removes or restores an API through an old screen or the undo button | 3x3 | High | The function that makes the change checks the role itself, at that moment; the server does the same with the policy | Refusal test for each role and action, also after the role ends | OFF-159, OFF-146 | Low |
-| T48 | TB4 | D, T | An OpenAPI file freezes the browser, fills the search results, or is added after the person cancels | 3x2 | Medium | Limits on file size, depth, endpoints and fields; at most 50 search results; cancelling stops the import; references to other files are ignored; text is shown as text | Oversized, deep and cyclic file tests; cancelled import test | OFF-157, OFF-159 | Low |
+| T41 | P4 | I | Old shares still admit people after a page is made private, restored or transferred, or after a member becomes a guest | 3x3 | High | Each of these changes removes the shares concerned, of pages and of APIs. Leaving a team also ends the right to approve its pages | Make each change, then read the page or the API as the former recipient | OFF-146, OFF-172 | Low |
+| T49 | F2, P4 | I | A page opens to more people, or is shared, and its old comments show them what was said before, or name colleagues to outsiders | 3x3 | High | A comment keeps the level it was written under, or the one on the screen of its writer when that is lower; an answer never has a wider one; only members see comments; a hidden comment looks like a missing one | Matrix of every level before and after, for every kind of person; same answers for hidden and missing | OFF-156 | Low |
+| T50 | P4 | I | An update or a count tells about a page or comment that the person can no longer open | 3x3 | High | Updates are not stored. They are looked up with the access of that moment | Narrow, trash and demote, then read the updates | OFF-156 | Low |
+| T51 | F2 | T | An editor changes what the public sees through labels, which show at once | 2x2 | Low | Labels need the right to publish the page at its present level | Refusal test for each role and level | OFF-156 | Low |
+| T52 | F2 | E, R | Someone approves their own change, names a friend as reviewer for it, or keeps an approval from a person who has lost the right | 3x3 | High | Only a team owner names reviewers, for the page and not for one change; the author can never approve; the right of the reviewer is checked again when the change is published; both steps are in the activity log | Approval by the author, as owner and as reviewer; publishing after the reviewer was removed, disabled or left the team | OFF-163 | Low |
+| T53 | F2 | T | A text is approved, and then another one is published under that approval | 3x3 | High | An approval names one version of the change and one version of the page. When either moves on, it counts no more. The server builds the published text itself | Change the text, or the page, after the approval, also between the check and the write | OFF-163 | Low |
+| T54 | F2, P4 | I | A proposed change, its differences or a merge show old or hidden text to someone who may not read it | 3x3 | High | Unsent changes are for their author only; a change that started from a private version stays with its author and the author of the page, also when it was written by an assistant and sent later; the older version that both sides come from is never sent; access is checked on every request | Matrix of every person, level and state; a marker in an old private version stays out of every answer; loss of access | OFF-163 | Low |
+| T55 | F2 | E | Edit protection is passed by another way: a draft, an old version from the history, making the page private and opening it again, or an assistant | 3x3 | High | A protected page takes no drafts, cannot be made private, and is published only from an approved change; only a team owner changes the protection, which is logged | Each way is tried on a protected page | OFF-163 | Low |
+| T56 | F2 | I | The notice of who is editing tells outsiders who works on a page, or when | 2x2 | Low | Only people who can edit the page see it. It ends after 5 minutes and is not kept or copied | Notice asked for as every kind of person | OFF-163 | Low |
+| T46 | TB3 | S, I | Another team imports an API with the same path, and an endpoint link in a page opens that one instead, to imitate it or collect tokens | 3x3 | High | A link opens only an API of the page's own team, unless the author names another; an API the reader cannot open looks like a missing one | Colliding import test; hidden and missing endpoints compared, on the server and in a page | OFF-159, OFF-172 | Low |
+| T47 | F2 | E | Someone without the role imports, shares, removes or restores an API through an old screen or the undo button | 3x3 | High | The function that makes the change checks the role itself, at that moment; the server decides with the policy, and checks again in the transaction that writes | Refusal test for each role, level and action, also when the role ends between the check and the write | OFF-159, OFF-172 | Low |
+| T48 | TB4 | D, T | An OpenAPI file freezes the browser, fills the search results, or is added after the person cancels | 3x2 | Medium | Limits on file size, depth, paths, path length and endpoints, each reference looked up once, checked on the server before a file is kept, and on fields in the browser; 30 APIs for each team; at most 50 search results; cancelling stops the import; references to other files are ignored; text is shown as text | Oversized, deep and cyclic files sent to the server and to the browser; cancelled import test | OFF-157, OFF-159, OFF-172 | Low |
+| T57 | F2, TB4 | I | An API file holds a real password or key in an example, and everyone who can read the API sees it | 2x3 | Medium | The import window says to leave them out; the level is chosen before the import; replacing the file removes the old one from the site. A backup keeps it for up to 28 days | Text of the import window; the old file is gone after a replacement | OFF-172 | Medium |
+| T58 | TB3 | I | Someone who signs out leaves an API or page on the screen of a shared computer, and the next person sees it before the answer of the server | 2x2 | Low | Every answer that the browser keeps belongs to one visit and is not shown to the next person | An API is opened again after signing out | OFF-172 | Low |
+| T59 | TB3 | S, D | On an own server, a caller writes a false address into `X-Forwarded-For` to pass the limits, or to use up those of someone else | 3x3 | High | The header counts only when `PROXIES` says how many proxies stand in front, and then only what the last of them added; `host.md` says to keep the port closed to others | False headers with no proxy and with one | OFF-153 | Low |
+| T60 | F2 | I | An address with `..` or another trick makes an own server send its database, its files or its settings | 2x4 | High | The parts of the app are read into memory at the start, and nothing else can be named; names of uploads are checked again before the disk is used; the folders are open only to the account of the site | Ten such addresses over real HTTP; names outside the folder | OFF-153 | Low |
+| T61 | S1 | T, D | In an emergency, a site is filled from half a restore, from an empty backup of the new site, or over one that is in use | 2x4 | High | The SQL gets its name only when it is whole; a site without accounts makes no backup; names of backups hold the time, and the tool lists the others; filling stops when a site is there | A failed restore; three backups on one day; a second fill | OFF-153 | Low |
 
 ### Sign-in
 
@@ -186,13 +200,13 @@ listed under residual risks.
 
 | ID | Where | Type | Threat | L x I | Severity | Mitigation | Proof | Issue | After |
 |---|---|---|---|---|---|---|---|---|---|
-| T26 | F2, P2 | D | Anonymous traffic or costly searches use up the daily free allowance and take the site down | 4x3 | Critical | Rate limits in the API, with the free edge rule as a coarse first layer; page size, search length and upload limits; static files served without the API | Limit tests; allowance alert | OFF-144, OFF-148 | Medium |
-| T27 | F15, S3 | I | A backup, which holds every private page, is read by someone who could not read the pages | 2x4 | High | Encrypt before storage, with the key held separately; separate private bucket; access limited to named operators; secrets left out | Check access settings; decrypt fails without the key | OFF-152 | Medium |
-| T28 | S1, S3 | D, T | Content is lost, or a restore brings back revoked access | 2x4 | High | Scheduled backups and tested restore; the search index is rebuilt, not copied; a restore ends all sessions and tokens and requires a review of roles before opening | Restore into an empty environment and compare; the backup job completes within the scheduled job CPU limit | OFF-152 | Low |
+| T26 | F2, P2 | D | Anonymous traffic or costly searches use up the daily free allowance and take the site down | 4x3 | Critical | Rate limits in the API for each network and person, checked before the database is read, and for a session or token that is not valid as for a visitor, with the free edge rule as a coarse first layer; page size, search length and upload limits, also for one person a day; static files served without the API | Limit tests; allowance alert | OFF-144, OFF-148 | Medium |
+| T27 | F15, S3 | I | A backup, which holds every private page, is read by someone who could not read the pages | 2x4 | High | Encrypt every part before storage (AES-256-GCM, with the name of the part protected), with the key held separately; separate private bucket; access limited to named operators; secrets left out; no route can read a backup | Check access settings; decrypt fails without the key | OFF-152 | Medium |
+| T28 | S1, S3 | D, T | Content is lost, or a restore brings back revoked access | 2x4 | High | Scheduled backups and tested restore; the search index is rebuilt, not copied; a restore ends all sessions and tokens, keeps the lower of the access before and after the copy, leaves out what was shared with someone who became a guest meanwhile, works only on an empty database, and lets only admins in until the roles are checked | Restore into an empty environment and compare; the backup job completes within the scheduled job CPU limit | OFF-152 | Low |
 | T29 | F12, S4 | R | A person denies changing access, or someone edits the record | 2x3 | Medium | Audit entry in the same transaction, added only when the change took effect; the app has no update or delete operation for entries | Failed audit write cancels the change; permission revoked before the write leaves no change and no entry | OFF-146 | Low |
 | T30 | TB7 | I | A preview address is public, or staging holds real data | 3x3 | High | Access control on all preview hostnames; separate database, bucket and secrets; invented data only | Signed-out request to each hostname is refused | OFF-144 | Low |
 | T31 | TB6 | T, E | A malicious dependency, action or change reaches production | 2x4 | High | Lockfile installs; reviewed changes; pinned actions; least-privilege tokens; production needs approval and deploys the tested build | Repository and workflow settings check | OFF-144 | Medium |
-| T32 | P2, B1 | I | Secrets or page text appear in logs, errors or the public repository | 3x3 | High | Secrets in the host's secret store; logs hold IDs, not content, tokens or query text; generic errors to users | Log capture test; secret scan of changes | OFF-144, OFF-145 | Low |
+| T32 | P2, B1 | I | Secrets or page text appear in logs, errors or the public repository | 3x3 | High | Secrets in the host's secret store; logs hold IDs, not content, tokens or query text, which needs `invocation_logs` off on Cloudflare; generic errors to users | Log capture test; secret scan of changes | OFF-144, OFF-145 | Low |
 
 ### MCP and AI clients
 
@@ -201,9 +215,9 @@ listed under residual risks.
 | T33 | F4, F8 | E | An MCP call acts with service rights instead of the user's | 3x4 | Critical | P5 calls P4 as the user; it has no other route to storage | The T1 matrix repeated through MCP | OFF-151 | Low |
 | T34 | TB2 | I, E | Text in a page instructs the AI client to copy restricted content somewhere others can read | 4x3 | Critical | MCP drafts are private to the user, and MCP cannot change one once it is shared; MCP cannot publish, share or widen; results are marked as untrusted content; external images are blocked (T20) | Hostile page test: no call can widen access; an update to a draft that is or was shared is refused | OFF-151 | Medium |
 | T35 | F4 | S | A token is stolen, or one issued for another service is accepted | 2x4 | High | OAuth with PKCE; exact redirect addresses; short-lived tokens bound to this server; rotating refresh tokens; the user can revoke a client | Wrong audience, expired, reused and revoked token tests | OFF-151 | Low |
-| T36 | F4 | S, E | A user is tricked into connecting a hostile client | 3x3 | High | Consent page shows the client, redirect host and scopes; read and draft scopes are separate; consent is never automatic | Consent and scope tests | OFF-151 | Medium |
+| T36 | F4 | S, E | A user is tricked into connecting a hostile client | 3x3 | High | Only assistants from named hosts; the consent page shows the client, redirect host and scopes, and warns about a program on the same computer; read and draft scopes are separate, and drafts are off until chosen; consent is never automatic and needs a recent passkey | Consent and scope tests | OFF-151 | Medium |
 | T37 | F4 | D, R | A client loops, floods drafts, or acts without a trace | 3x2 | Medium | Limits per user and client; every call logged with user, client, tool, page ID and result, without content | Limit and log tests | OFF-151 | Low |
-| T42 | P5 | I, E | Client registration makes the server fetch an address chosen by an attacker | 2x3 | Medium | Fetch client details over HTTPS from public addresses only, with size, time and redirect limits | Private address, redirect and oversized response tests | OFF-151 | Low |
+| T42 | P5 | I, E | Client registration makes the server fetch an address chosen by an attacker | 2x3 | Medium | Fetch client details over HTTPS only from hosts that the deployment names, with size, time and redirect limits; only signed-in people can cause it; no client can register itself | Private address, redirect and oversized response tests | OFF-151 | Low |
 
 ### Privacy
 

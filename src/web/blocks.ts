@@ -1,20 +1,24 @@
 /** Blocks an author can insert, from the toolbar or by typing `/` on a new line. */
 /** `more` blocks are left off the toolbar and found by typing, such as `/pie`. */
-export interface Block { name: string; about: string; before: string; sample: string; after?: string; more?: boolean; /** Goes inside a line of text. */ inline?: boolean }
+import type { FileKind } from '../shared/files';
+
+export interface Block { name: string; about: string; before: string; sample: string; after?: string; more?: boolean; /** Goes inside a line of text. */ inline?: boolean; /** Someone chooses files of this kind, and they go in. */ pick?: FileKind }
 const MONTHS = '\n| Month | New | Solved |\n|---|---|---|\n| January | 42 | 38 |\n| February | 51 | 49 |\n| March | 47 | 52 |\n:::';
 const SHARES = '\n| Work | Share |\n|---|---|\n| Building | 55% |\n| Support | 30% |\n| Planning | 15% |\n:::';
 export const blocks: Block[] = [
   { name: 'Heading', about: 'Start a section', before: '## ', sample: 'Heading' },
   { name: 'Bold', about: 'Strong text', before: '**', sample: 'bold', after: '**', inline: true },
-  { name: 'Page link', about: 'Link by page title', before: '[[', sample: 'On-call', after: ']]', inline: true },
+  { name: 'Page link', about: 'Link by page title', before: '[[', sample: 'Page title', after: ']]', inline: true },
   { name: 'Checklist', about: 'Things to tick off', before: '- [ ] ', sample: 'Task' },
   { name: 'Status', about: 'A coloured label', before: '{status:', sample: 'In progress', after: '|blue}', inline: true },
   { name: 'Note', about: 'Worth knowing', before: '> [!NOTE] ', sample: 'Worth knowing' },
   { name: 'Tip', about: 'A better way', before: '> [!TIP] ', sample: 'A better way' },
   { name: 'Warning', about: 'Something can go wrong', before: '> [!WARNING] ', sample: 'Check this first' },
   { name: 'Expand', about: 'Hide detail until opened', before: ':::details More detail\n', sample: 'Hidden until opened', after: '\n:::' },
-  { name: 'Table', about: 'Rows and columns', before: '| Name | Owner |\n|---|---|\n| ', sample: 'First', after: ' | Noor Ellis |' },
-  { name: 'Video', about: 'Plays inside the page', before: '@[video](', sample: 'Video title', after: ')' },
+  { name: 'Table', about: 'Rows and columns', before: '| Name | Owner |\n|---|---|\n| ', sample: 'First', after: ' | Name |' },
+  { name: 'Image', about: 'A picture or photo', before: '', sample: '', pick: 'image' },
+  { name: 'Video', about: 'Plays inside the page', before: '', sample: '', pick: 'video' },
+  { name: 'File', about: 'A document to download', before: '', sample: '', pick: 'file' },
   { name: 'API endpoint', about: 'A live link to an API of this team', before: '@[api](', sample: 'GET /pages/{id}', after: ')' },
   { name: 'Chart', about: 'Bars drawn from a table', before: ':::chart bar ', sample: 'Requests by month', after: MONTHS },
   { name: 'Diagram', about: 'Boxes and arrows from text', before: '```mermaid ', sample: 'How it works', after: '\nflowchart LR\n  A[Start] --> B{Ready?}\n  B -->|Yes| C[Go]\n  B -->|No| A\n```' },

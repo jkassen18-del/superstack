@@ -87,6 +87,15 @@ read private pages by virtue of their role.
 | Delete permanently | Team owner; for a private page, the author; or automatically when the retention period ends |
 | Transfer a private page whose author is no longer an active editor or owner of the team | Team owner or admin, to an active editor or owner of that team. Audited; the previous author, other team owners and admins are notified. Existing shares are removed |
 | Change team roles, theme and navigation | Team owner |
+| Suggest a change to a published page | A member who can read the page |
+| Read a suggested change | Its author. Once it is sent, also people who can edit the page and its reviewers. All of them only while they can read the page |
+| Publish a suggested change | Whoever may publish the page at its present level |
+| Send a suggested change back | Whoever can edit or review the page, but not its author |
+| Protect a page, and name its reviewers | Team owner. Not for a private page |
+| Approve a change to a protected page | Team owner or a named reviewer who is still in the team, but never the author of the change |
+| Read, write, answer and resolve comments, and watch a page | A member who can read the page. Never a visitor or a guest |
+| Delete a comment | Its writer, until someone answers it; and team editor or owner, or for a private page its author. Audited when it is someone else's |
+| Change the labels of a page | Whoever may publish the page at its present level |
 | Create teams, invite or disable accounts, change an account between member and guest | Admin |
 | Appoint a team owner, including the first | Admin. Audited; existing owners of that team are notified |
 | Grant or remove the admin role | Admin. Audited; other admins are notified |
@@ -110,6 +119,35 @@ Further rules:
   MCP, is refused if it adds a file that the person saving cannot already read
   and did not upload themselves for that page. Knowing a file's address is
   therefore never enough to gain access to it.
+- **Comments.** A comment keeps the visibility that the page had when it was
+  written, as a revision does. A page that opens to more people therefore never
+  shows them what was said before. Comments written for the team are open to the
+  team and to members the page is shared with. Comments written while the page was
+  private are open to its author, and to members it is shared with for as long as it
+  stays private. The writer always keeps their own while they can read the page. An
+  answer is never open to more people than the comment it belongs to. These rules, and
+  the exclusion of guests, are the strictest answer to two questions that OFF-156
+  left open. The project owner can relax them.
+- **Watching.** Watching a page gives no access. What a person is told about is looked
+  up when they ask, with the access they have then.
+- **Suggested changes.** Everyone writes their own copy of a page, and has one for each
+  page at a time. The server merges it with the published page, block by block. When
+  both sides changed the same block, the author of the change chooses. Nothing is
+  published until every such place has an answer. The older version that both started
+  from is never sent to anyone, because the reader may not be allowed to see it. A
+  change that started while the page was private stays with its author and the author
+  of the page. A change is not published over the unpublished draft of someone else.
+- **Protected pages.** They take no drafts, only suggested changes that someone else
+  approved. An approval counts for one version of the change on one version of the
+  page, and only while the person who gave it may still give it. A protected page
+  cannot be made private. When nobody else can approve, an owner can name a
+  reviewer or end the protection. Both are in the activity log.
+- **Pages that are not protected.** Editors keep one shared draft and publish it
+  themselves, as before. OFF-163 describes a copy for each person. Editors get that
+  by choosing "Suggest a change". This is an interpretation that the project owner
+  can change.
+- **Who is writing.** People who can edit a page see who else is writing it. This ends
+  5 minutes after the last sign of life and never stops anyone.
 - **APIs.** An API reference belongs to one team and has the same levels, shares
   and rules as a published page. Importing one needs the role that could publish
   it at that level. Only the people who could publish it at its present level may
@@ -117,9 +155,19 @@ Further rules:
   an API of that page's team, or one that the author names. If the reader cannot
   open that API, the link looks the same as one to an endpoint that does not
   exist.
+- **APIs compared with pages.** Someone can be given an API to read, not to edit.
+  An API has no drafts, versions or comments: a new file replaces the old one at
+  once. A file is replaced by the same people who may share the API, so an editor
+  cannot change a public one. An API that an author keeps private cannot be given
+  to someone else after they leave, and nobody else can end its shares. They end for
+  each reader who becomes a guest or whose account is disabled. Its readers see the
+  name of the team.
 - **Trash.** A trashed page and its files are hidden from everyone else. A
   restored page has no shares and returns at team level, or as private if it was
   private. Making it wider again follows the rules above.
+- **Pages left behind.** An owner of the team and an admin can list the private pages
+  they may transfer. The list gives the address, the team, the name of the previous
+  author and the date. It never gives the title.
 - **Last owner and admin.** A role change cannot remove a team's last owner.
   Disabling an account or changing it to a guest can, so that access can always
   be cut off; an admin then appoints another. The last active admin cannot be
@@ -132,6 +180,10 @@ or renaming a team, and changing the author of a page that is not private.
 
 Search, graph, backlinks and export use the published version only.
 
+A page can be put under another page of the same team by the people who look after
+it, if they can read that page. Access does not pass from a page to its subpages. A
+reader who cannot open the page above is not told that there is one.
+
 ## MCP
 
 An MCP call is allowed only when all three agree: the user's own permissions,
@@ -140,10 +192,15 @@ the token's scope, and a fixed limit on what MCP can do.
 - MCP can search, read, export, create a draft and update a draft.
 - MCP cannot publish, share, change visibility, manage roles or delete.
 - An MCP draft is private to the user. A proposed change to an existing page is
-  a private draft linked to that page. A person moves the content anywhere wider.
+  a private draft linked to that page. The person compares it with the page, and then
+  sends it as their own suggested change.
 - MCP can update a draft only while it is private, belongs to the user and has no
   shares. Sharing it ends MCP access to change it for good, even if it is
-  unshared later.
+  unshared later. The same is true once it was published to others or given to
+  another person. MCP cannot read such a draft either; it reads published pages.
+- Reading and drafts are separate scopes. The person turns drafts on.
+- Tokens belong to one connection of one person and one assistant. Nothing about the
+  person's roles is kept in them, so a change of role counts from the next call.
 
 ## Consequences
 
@@ -152,8 +209,8 @@ the token's scope, and a fixed limit on what MCP can do.
 - The `Db` port has only `query`. Rule 5 needs an atomic batch or transaction,
   so OFF-146 extends the port.
 - Search syntax differs between D1 and Postgres, so search needs its own adapter
-  even though the access condition is shared. `FileStore` holds whole files in
-  memory, which does not suit video; OFF-149 decides on streaming.
+  even though the access condition is shared. `FileStore` passes files on
+  as they arrive (OFF-149), so a video never fills the memory.
 - Private pages can be recovered only through an audited transfer. This is
   slower when someone leaves.
 - An admin can still appoint themselves team owner or transfer an orphaned page.

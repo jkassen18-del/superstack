@@ -1,0 +1,33 @@
+# One site with HTTPS, on one computer. Put the settings in a file named `.env`: docs/host.md
+services:
+  site:
+    build: .
+    restart: unless-stopped
+    environment:
+      ORIGIN: https://${DOMAIN:?Set DOMAIN to the name of the site, such as docs.example.com}
+      AUTH_SECRET: ${AUTH_SECRET:?Make one with openssl rand -base64 32}
+      SETUP_SECRET: ${SETUP_SECRET:-}
+      ASSISTANTS: ${ASSISTANTS-claude.ai chatgpt.com}
+      CLOSED: ${CLOSED:-}
+      FILES_GB: ${FILES_GB:-50}
+      PROXIES: 1
+      BACKUPS: /backups
+      BACKUP_KEY: ${BACKUP_KEY:?Make one with openssl rand -base64 32}
+    volumes:
+      - data:/data
+      - backups:/backups
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${DOMAIN} --to site:8787
+    ports: ["80:80", "443:443"]
+    volumes:
+      - certificates:/data
+    depends_on: [site]
+volumes:
+  data:
+  backups:
+  certificates:

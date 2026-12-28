@@ -3,17 +3,24 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "scripts": {
+    "start": "npm run build && node --env-file=local.env build/server/server.js",
+    "api": "npm run build:server && node --env-file=local.env build/server/server.js --port 8788",
     "dev": "vite",
+    "serve": "node build/server/server.js",
     "typecheck": "tsc",
-    "build": "tsc && vite build",
-    "preview": "npm run build && wrangler dev",
+    "build": "tsc && vite build && npm run build:server && npm run build:restore",
+    "build:server": "vite build --ssr src/node/server.ts --outDir build/server --logLevel error",
+    "build:restore": "vite build --ssr scripts/restore.ts --outDir build/restore --logLevel error",
+    "restore": "npm run --silent build:restore && node build/restore/restore.js",
+    "cloudflare": "npm run build && wrangler d1 migrations apply local --local -c wrangler.local.jsonc && wrangler dev -c wrangler.local.jsonc --port 8787",
     "test": "vitest run"
   },
   "dependencies": {
     "@better-auth/passkey": "1.7.32",
+    "@hono/node-server": "^2.2.0",
     "better-auth": "1.7.32",
     "hono": "^5.0.5",
     "mermaid": "13.0.0",
